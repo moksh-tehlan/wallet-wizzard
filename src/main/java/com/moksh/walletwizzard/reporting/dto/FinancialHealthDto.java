@@ -14,21 +14,21 @@ public record FinancialHealthDto(
     public record EmergencyFund(
             BigDecimal cashAndBanks,
             BigDecimal monthlyExpenses,
-            double monthsCovered,
-            String status   // CRITICAL(<1m) / LOW(1-3m) / ADEQUATE(3-6m) / STRONG(>6m)
+            Double monthsCovered,   // null when no expense history
+            String status   // UNKNOWN / CRITICAL(<1m) / LOW(1-3m) / ADEQUATE(3-6m) / STRONG(>6m)
     ) {}
 
     public record SavingsRate(
             BigDecimal monthlyIncome,
             BigDecimal monthlyExpenses,
-            double ratePercent,
-            String status   // LOW(<10%) / MODERATE(10-20%) / GOOD(20-30%) / EXCELLENT(>30%)
+            Double ratePercent,     // null when no income data
+            String status   // UNKNOWN / LOW(<10%) / MODERATE(10-20%) / GOOD(20-30%) / EXCELLENT(>30%)
     ) {}
 
     public record DebtBurden(
             BigDecimal monthlyEmiTotal,
             BigDecimal monthlyIncome,
-            double debtToIncomePercent,
-            String status   // HEALTHY(<35%) / MODERATE(35-50%) / HIGH(>50%)
+            Double debtToIncomePercent, // null when no income data
+            String status   // UNKNOWN / HEALTHY(<35%) / MODERATE(35-50%) / HIGH(>50%)
     ) {}
 }

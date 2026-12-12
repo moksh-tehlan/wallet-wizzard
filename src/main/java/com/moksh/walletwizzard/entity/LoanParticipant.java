@@ -34,7 +34,7 @@ public class LoanParticipant extends Auditable {
     private Person person;
 
     /** e.g. 50.00 = 50% share of each installment */
-    @Column(nullable = false, precision = 5, scale = 2)
+    @Column(nullable = false, precision = 9, scale = 6)
     private BigDecimal sharePercent;
 
     /** Cumulative amount the participant has already paid back to the user. */

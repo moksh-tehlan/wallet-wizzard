@@ -70,6 +70,12 @@ public class Subscription extends Auditable {
 
     private String notes;
 
+    /** When true the daily scheduler records each payment on its due date; otherwise it's recorded
+     *  manually or from its bank SMS (with the actual amount). */
+    @Builder.Default
+    @Column(name = "auto_pay", nullable = false)
+    private boolean autoPay = false;
+
     @Version
     @Builder.Default
     private Long version = 0L;

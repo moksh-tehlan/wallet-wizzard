@@ -110,7 +110,8 @@ public class TransactionTools {
                 McpInputs.parseDate(from, "from"),
                 McpInputs.parseDate(to, "to"),
                 McpInputs.parseEnum(entryType, "entryType", EntryType.class),
-                limit != null ? limit : 50
+                limit != null ? limit : 50,
+                0
         );
         List<JournalEntry> entries = accountingService.getTransactions(filter);
         return objectMapper.writeValueAsString(entries.stream()

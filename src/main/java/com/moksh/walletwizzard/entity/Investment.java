@@ -80,6 +80,9 @@ public class Investment extends Auditable {
     /** Next date a contribution should be auto-recorded (RD/MF SIP). */
     private LocalDate nextContributionDate;
 
+    /** Set when the investment is redeemed; closed investments are kept for history. */
+    private LocalDate closedAt;
+
     @Version
     @Builder.Default
     private Long version = 0L;

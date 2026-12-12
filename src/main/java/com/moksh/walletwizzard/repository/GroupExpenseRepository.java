@@ -15,4 +15,8 @@ public interface GroupExpenseRepository extends JpaRepository<GroupExpense, UUID
 
     @Query("SELECT COALESCE(SUM(ge.totalAmount), 0) FROM GroupExpense ge WHERE ge.group.id = :groupId")
     BigDecimal sumTotalAmountByGroupId(UUID groupId);
+
+    /** Returns [groupId, totalAmount] for all active groups in one query. */
+    @Query("SELECT ge.group.id, COALESCE(SUM(ge.totalAmount), 0) FROM GroupExpense ge GROUP BY ge.group.id")
+    List<Object[]> sumTotalAmountPerGroup();
 }

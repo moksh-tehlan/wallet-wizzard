@@ -1,0 +1,69 @@
+package com.moksh.walletwizzard.api;
+
+import com.moksh.walletwizzard.exception.AuthenticationException;
+import com.moksh.walletwizzard.exception.DuplicateReferenceException;
+import com.moksh.walletwizzard.exception.InvalidInputException;
+import com.moksh.walletwizzard.exception.ResourceNotFoundException;
+import com.moksh.walletwizzard.exception.UnbalancedEntryException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.List;
+import java.util.Map;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ProblemDetail handleNotFound(ResourceNotFoundException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ProblemDetail handleUnauthorized(AuthenticationException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, ex.getMessage());
+    }
+
+    // 401 with body for expired/invalid JWT (Spring Security throws this)
+    @ExceptionHandler(InvalidBearerTokenException.class)
+    public ProblemDetail handleInvalidToken(InvalidBearerTokenException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Token is invalid or expired — please log in again.");
+    }
+
+    @ExceptionHandler({InvalidInputException.class, IllegalArgumentException.class, IllegalStateException.class})
+    public ProblemDetail handleBadRequest(RuntimeException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(DuplicateReferenceException.class)
+    public ProblemDetail handleDuplicate(DuplicateReferenceException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    @ExceptionHandler(UnbalancedEntryException.class)
+    public ProblemDetail handleUnbalanced(UnbalancedEntryException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+    }
+
+    // Structured field errors — returns errors:[{field, message}] in the ProblemDetail properties
+    /** An outside service (e.g. mfapi.in for mutual fund data) timed out or refused the connection. */
+    @ExceptionHandler(org.springframework.web.client.ResourceAccessException.class)
+    public ProblemDetail handleUpstreamTimeout(org.springframework.web.client.ResourceAccessException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+                "Mutual fund data didn't respond in time. Try a more specific fund name, or retry in a moment.");
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
+        List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
+                .map(e -> Map.of("field", e.getField(), "message", e.getDefaultMessage()))
+                .toList();
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Validation failed");
+        pd.setProperty("errors", errors);
+        return pd;
+    }
+}

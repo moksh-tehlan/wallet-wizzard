@@ -21,7 +21,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
 
@@ -61,6 +64,12 @@ public class SubscriptionService {
 
     @Transactional
     public void recordPayment(UUID subscriptionId, LocalDate paymentDate) {
+        recordPayment(subscriptionId, paymentDate, null);
+    }
+
+    /** [actualAmount]: what was really charged (bills vary); null means the expected amount. */
+    @Transactional
+    public void recordPayment(UUID subscriptionId, LocalDate paymentDate, BigDecimal actualAmount) {
         Subscription sub = subscriptionRepository.findByIdWithAccounts(subscriptionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Subscription", subscriptionId));
 
@@ -73,27 +82,34 @@ public class SubscriptionService {
                     "Recurring transaction '" + sub.getName() + "' has no payment or category account configured.");
         }
 
+        BigDecimal amount = actualAmount != null && actualAmount.signum() > 0 ? actualAmount : sub.getAmount();
         List<LineRequest> lines;
         if (sub.getSide() == RecurringSide.DEBIT) {
             // Outgoing: expense debited, payment account credited
             lines = List.of(
-                    new LineRequest(sub.getCategoryAccount().getId(), sub.getAmount(), EntrySide.DEBIT, sub.getName()),
-                    new LineRequest(sub.getPaymentAccount().getId(), sub.getAmount(), EntrySide.CREDIT, null)
+                    new LineRequest(sub.getCategoryAccount().getId(), amount, EntrySide.DEBIT, sub.getName()),
+                    new LineRequest(sub.getPaymentAccount().getId(), amount, EntrySide.CREDIT, null)
             );
         } else {
             // Incoming: payment account debited (money arrives), income account credited
             lines = List.of(
-                    new LineRequest(sub.getPaymentAccount().getId(), sub.getAmount(), EntrySide.DEBIT, null),
-                    new LineRequest(sub.getCategoryAccount().getId(), sub.getAmount(), EntrySide.CREDIT, sub.getName())
+                    new LineRequest(sub.getPaymentAccount().getId(), amount, EntrySide.DEBIT, null),
+                    new LineRequest(sub.getCategoryAccount().getId(), amount, EntrySide.CREDIT, sub.getName())
             );
         }
 
-        // null referenceId: nextBillingDate advancement is the idempotency guard for recurring payments
+        // Stable referenceId per (subscriptionId + billing month) prevents double-posting
+        // if manual and auto-pay both fire for the same billing cycle.
+        YearMonth billingMonth = YearMonth.from(
+                sub.getNextBillingDate() != null ? sub.getNextBillingDate() : paymentDate);
+        String key = subscriptionId + "::" + billingMonth;
+        UUID referenceId = UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+
         accountingService.record(new RecordTransactionRequest(
                 paymentDate,
                 "Recurring — " + sub.getName(),
                 EntryType.SUBSCRIPTION,
-                null,
+                referenceId,
                 lines, null));
 
         LocalDate base = sub.getNextBillingDate() != null ? sub.getNextBillingDate() : paymentDate;

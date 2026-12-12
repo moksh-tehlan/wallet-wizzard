@@ -3,7 +3,6 @@ package com.moksh.walletwizzard.service;
 import com.moksh.walletwizzard.config.TenantContext;
 import com.moksh.walletwizzard.dto.CreateAccountRequest;
 import com.moksh.walletwizzard.dto.CreateInvestmentRequest;
-import com.moksh.walletwizzard.entity.Account;
 import com.moksh.walletwizzard.dto.LineRequest;
 import com.moksh.walletwizzard.dto.RecordTransactionRequest;
 import com.moksh.walletwizzard.entity.Account;
@@ -27,6 +26,7 @@ import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -91,6 +91,7 @@ public class InvestmentService {
     @Transactional
     public Investment recordContribution(UUID investmentId, BigDecimal amount, BigDecimal unitsAdded, UUID bankAccountId) {
         Investment inv = requireInvestment(investmentId);
+        requireOpen(inv);
 
         List<LineRequest> lines = bankAccountId != null
                 ? List.of(
@@ -137,6 +138,7 @@ public class InvestmentService {
     public List<Investment> refreshAll() {
         List<Investment> all = investmentRepository.findAllWithAccount();
         for (Investment inv : all) {
+            if (inv.getClosedAt() != null) continue; // redeemed: value is final
             try {
                 inv.setCurrentValue(recompute(inv));
                 inv.setLastRefreshedAt(LocalDate.now());
@@ -150,19 +152,48 @@ public class InvestmentService {
     @Transactional
     public Investment closeInvestment(UUID investmentId, UUID bankAccountId, LocalDate date) {
         Investment inv = requireInvestment(investmentId);
+        requireOpen(inv);
         LocalDate closeDate = date != null ? date : LocalDate.now();
-
-        BigDecimal balance = accountService.getBalance(inv.getAccount().getId());
-
+        BigDecimal proceeds = recompute(inv); // latest NAV / accrued interest
+        List<LineRequest> lines = new ArrayList<>();
+        lines.add(new LineRequest(bankAccountId, proceeds, EntrySide.DEBIT, "Investment proceeds"));
+        if (inv.getType() == InvestmentType.EPF) {
+            // EPF's account balance is always 0 (its opening entry is self-cancelling), so redeem the full value.
+            lines.add(new LineRequest(inv.getAccount().getId(), proceeds, EntrySide.CREDIT, null));
+        } else {
+            // Clear the book value; the difference to the redemption amount is the realised gain or loss.
+            BigDecimal book = accountService.getBalance(inv.getAccount().getId());
+            lines.add(new LineRequest(inv.getAccount().getId(), book, EntrySide.CREDIT, null));
+            BigDecimal gain = proceeds.subtract(book);
+            if (gain.signum() > 0) {
+                lines.add(new LineRequest(systemAccountId(AccountType.INCOME, "Interest Income"), gain, EntrySide.CREDIT, "Realised gain"));
+            } else if (gain.signum() < 0) {
+                lines.add(new LineRequest(systemAccountId(AccountType.EXPENSE, "Other Expense"), gain.negate(), EntrySide.DEBIT, "Realised loss"));
+            }
+        }
         accountingService.record(new RecordTransactionRequest(
-                closeDate, "Closure — " + inv.getName(),
-                EntryType.TRANSFER, inv.getId(),
-                List.of(
-                        new LineRequest(bankAccountId, balance, EntrySide.DEBIT, "Investment proceeds"),
-                        new LineRequest(inv.getAccount().getId(), balance, EntrySide.CREDIT, null)), null));
-
-        log.info("Closed investment '{}', returned {} to bank", inv.getName(), balance);
+                closeDate, "Closure — " + inv.getName(), EntryType.TRANSFER, inv.getId(), lines, null));
+        inv.setCurrentValue(proceeds);
+        inv.setClosedAt(closeDate);
+        log.info("Closed investment '{}', returned {} to bank", inv.getName(), proceeds);
         return inv;
+    }
+
+    private void requireOpen(Investment inv) {
+        if (inv.getClosedAt() != null) {
+            throw new IllegalStateException("'" + inv.getName() + "' was already closed on " + inv.getClosedAt() + ".");
+        }
+    }
+
+    /** The user's seeded system account by name, falling back to any system account of the type. */
+    private UUID systemAccountId(AccountType type, String preferredName) {
+        List<Account> candidates = accountService.listAccounts(type).stream().filter(Account::isSystem).toList();
+        return candidates.stream()
+                .filter(a -> a.getName().equalsIgnoreCase(preferredName))
+                .findFirst()
+                .or(() -> candidates.stream().findFirst())
+                .orElseThrow(() -> new IllegalStateException("No system " + type + " account to book the gain/loss against."))
+                .getId();
     }
 
     public List<Investment> getPortfolio(InvestmentType type) {
@@ -258,7 +289,8 @@ public class InvestmentService {
         if (inv.getStartDate() == null) return inv.getCurrentValue();
         BigDecimal rate = inv.getInterestRate() != null ? inv.getInterestRate() : DEFAULT_EPF_RATE;
         double years = ChronoUnit.DAYS.between(inv.getStartDate(), LocalDate.now()) / 365.25;
-        BigDecimal factor = BigDecimal.ONE.add(rate).pow((int) Math.floor(years * 12), MathContext.DECIMAL128);
+        // EPF compounds annually — exponent is whole years, not months
+        BigDecimal factor = BigDecimal.ONE.add(rate).pow((int) Math.floor(years), MathContext.DECIMAL128);
         return inv.getInvestedAmount().multiply(factor).setScale(2, RoundingMode.HALF_UP);
     }
 
@@ -270,20 +302,29 @@ public class InvestmentService {
                             new LineRequest(investmentAccountId, req.amount(), EntrySide.DEBIT, null),
                             new LineRequest(req.bankAccountId(), req.amount(), EntrySide.CREDIT, null)), null));
         } else {
-            // EPF existing balance: single-sided opening — use OPENING_BALANCE to establish account
+            // EPF existing balance with no source bank account: credit Opening Balance Equity
+            UUID obeId = obeAccountId();
             accountingService.record(new RecordTransactionRequest(
                     date, "Opening balance — " + req.name(), EntryType.OPENING_BALANCE, null,
                     List.of(new LineRequest(investmentAccountId, req.amount(), EntrySide.DEBIT, null),
-                            new LineRequest(investmentAccountId, req.amount(), EntrySide.CREDIT, "Opening")), null));
+                            new LineRequest(obeId, req.amount(), EntrySide.CREDIT, "Opening")), null));
         }
     }
 
     private void postSingleSidedContribution(Investment inv, BigDecimal amount) {
-        // No bank account: record as adjustment to investment account balance only
+        // No bank account (e.g. EPF auto-deducted from payroll): credit Opening Balance Equity
+        // so the investment account balance reflects the actual contributed amount.
+        UUID obeId = obeAccountId();
         accountingService.record(new RecordTransactionRequest(
-                LocalDate.now(), "Contribution — " + inv.getName(), EntryType.ADJUSTMENT, inv.getId(),
+                LocalDate.now(), "Contribution — " + inv.getName(), EntryType.ADJUSTMENT, null,
                 List.of(new LineRequest(inv.getAccount().getId(), amount, EntrySide.DEBIT, "Contribution"),
-                        new LineRequest(inv.getAccount().getId(), amount, EntrySide.CREDIT, "Contribution offset")), null));
+                        new LineRequest(obeId, amount, EntrySide.CREDIT, "EPF payroll contribution")), null));
+    }
+
+    private UUID obeAccountId() {
+        return accountService.findOrCreateAccount(new CreateAccountRequest(
+                "Opening Balance Equity", AccountType.EQUITY, AccountSubType.EQUITY, null, null
+        )).getId();
     }
 
     private Investment requireInvestment(UUID id) {

@@ -22,12 +22,26 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
             SELECT DISTINCT je FROM JournalEntry je
             LEFT JOIN FETCH je.lines l
             LEFT JOIN FETCH l.account
-            WHERE (:from IS NULL OR je.date >= :from)
-              AND (:to   IS NULL OR je.date <= :to)
-              AND (:entryType IS NULL OR je.entryType = :entryType)
+            WHERE je.date BETWEEN :from AND :to
             ORDER BY je.date DESC, je.createdAt DESC
             """)
     List<JournalEntry> findByFiltersWithLines(
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to,
+            Pageable pageable
+    );
+
+    // Separate overload for when entryType is provided — JPQL cannot handle a null enum
+    // bind parameter in a conditional expression (Hibernate type inference fails at runtime).
+    @Query("""
+            SELECT DISTINCT je FROM JournalEntry je
+            LEFT JOIN FETCH je.lines l
+            LEFT JOIN FETCH l.account
+            WHERE je.date BETWEEN :from AND :to
+              AND je.entryType = :entryType
+            ORDER BY je.date DESC, je.createdAt DESC
+            """)
+    List<JournalEntry> findByFiltersAndTypeWithLines(
             @Param("from") LocalDate from,
             @Param("to") LocalDate to,
             @Param("entryType") EntryType entryType,
@@ -43,8 +57,7 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
             LEFT JOIN FETCH je.lines fl
             LEFT JOIN FETCH fl.account
             WHERE l.account.id = :accountId
-              AND (:from IS NULL OR je.date >= :from)
-              AND (:to   IS NULL OR je.date <= :to)
+              AND je.date BETWEEN :from AND :to
             ORDER BY je.date DESC, je.createdAt DESC
             """)
     List<JournalEntry> findByAccountWithLines(

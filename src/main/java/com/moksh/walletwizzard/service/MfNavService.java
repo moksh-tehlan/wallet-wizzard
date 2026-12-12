@@ -3,9 +3,12 @@ package com.moksh.walletwizzard.service;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Service;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -17,7 +20,19 @@ public class MfNavService {
 
     private static final String BASE_URL = "https://api.mfapi.in";
 
-    private final RestClient restClient = RestClient.create(BASE_URL);
+    // Without timeouts a slow mfapi.in response hangs search, NAV refresh and fund creation indefinitely.
+    private final RestClient restClient = RestClient.builder()
+            .baseUrl(BASE_URL)
+            .requestFactory(timeouts())
+            .build();
+
+    private static JdkClientHttpRequestFactory timeouts() {
+        // Same JDK HttpClient Spring uses by default (HTTP/2-capable); HttpURLConnection stalls on mfapi.in.
+        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(client);
+        factory.setReadTimeout(Duration.ofSeconds(10));
+        return factory;
+    }
 
     /** Returns the latest NAV for the given AMFI scheme code. */
     public BigDecimal getLatestNav(String schemeCode) {

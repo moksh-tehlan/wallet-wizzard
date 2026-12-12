@@ -62,13 +62,19 @@ public class DebtService {
                         + " to " + person.getName()));
 
         LocalDate entryDate = request.date() != null ? request.date() : LocalDate.now();
-        String description = request.description() != null ? request.description()
-                : (request.direction() == DebtDirection.LENT
-                        ? "Lent to " + person.getName()
-                        : "Borrowed from " + person.getName());
+        // "Lent to Kabir — laptop repair": who first, so transaction lists can show the person.
+        String who = request.direction() == DebtDirection.LENT
+                ? "Lent to " + person.getName()
+                : "Borrowed from " + person.getName();
+        String description = request.description() != null && !request.description().isBlank()
+                ? who + " — " + request.description().trim()
+                : who;
 
+        // Against Opening Balance Equity it's an existing IOU being brought into the books, not money moving.
+        boolean opening = accountService.getById(request.bankAccountId()).getType() == AccountType.EQUITY;
         accountingService.record(new RecordTransactionRequest(
-                entryDate, description, EntryType.OPENING_BALANCE, null,
+                entryDate, opening ? "Opening balance — " + who : description,
+                opening ? EntryType.OPENING_BALANCE : EntryType.TRANSFER, null,
                 buildDebtLines(request, debtAccount.getId()), null));
 
         User userRef = entityManager.getReference(User.class, TenantContext.getCurrentUser());
@@ -100,7 +106,32 @@ public class DebtService {
         List<UUID> accountIds = records.stream().map(r -> r.getAccount().getId()).toList();
         Map<UUID, BigDecimal> balances = accountService.getBalancesForAccounts(accountIds);
 
-        return records.stream().map(r -> toSummary(r, balances)).toList();
+        Map<UUID, BigDecimal> outstanding = outstandingPerDebt(records, balances);
+        return records.stream().map(r -> toSummary(r, outstanding)).toList();
+    }
+
+    /**
+     * Several IOUs with one person share one receivable/payable account, so the account balance has to be
+     * shared out between them: repayments clear the oldest IOU first, and what's left sits on the newest.
+     * Each IOU never shows more than its original amount, and they add up to the account balance.
+     */
+    public static Map<UUID, BigDecimal> outstandingPerDebt(List<DebtRecord> records, Map<UUID, BigDecimal> accountBalances) {
+        Map<UUID, BigDecimal> out = new java.util.HashMap<>();
+        records.stream()
+                .collect(java.util.stream.Collectors.groupingBy(r -> r.getAccount().getId()))
+                .forEach((accountId, group) -> {
+                    BigDecimal remaining = accountBalances.getOrDefault(accountId, BigDecimal.ZERO).max(BigDecimal.ZERO);
+                    List<DebtRecord> newestFirst = group.stream()
+                            .sorted(java.util.Comparator.comparing(DebtRecord::getCreatedAt).reversed())
+                            .toList();
+                    for (DebtRecord r : newestFirst) {
+                        BigDecimal share = remaining.min(r.getOriginalAmount());
+                        out.put(r.getId(), share);
+                        remaining = remaining.subtract(share);
+                    }
+                    if (remaining.signum() > 0) out.merge(newestFirst.get(0).getId(), remaining, BigDecimal::add);
+                });
+        return out;
     }
 
     @Transactional
@@ -131,11 +162,13 @@ public class DebtService {
             );
         }
 
+        // Use null referenceId so the same debt can be partially settled multiple times.
+        // The old behaviour (using record.getId()) blocked any second settlement call.
         accountingService.record(new RecordTransactionRequest(
                 settleDate,
                 "Debt settlement — " + record.getPerson().getName(),
                 EntryType.DEBT_SETTLEMENT,
-                record.getId(),
+                null,
                 lines, null
         ));
 
@@ -146,8 +179,12 @@ public class DebtService {
     public DebtSummary getDebtSummary(UUID debtId) {
         DebtRecord record = debtRecordRepository.findById(debtId)
                 .orElseThrow(() -> new ResourceNotFoundException("Debt record", debtId));
-        return toSummary(record, Map.of(record.getAccount().getId(),
-                accountService.getBalance(record.getAccount().getId())));
+        UUID accountId = record.getAccount().getId();
+        // Share the account's balance with this person's other IOUs on it.
+        List<DebtRecord> siblings = debtRecordRepository.findByPersonWithDetails(record.getPerson().getId()).stream()
+                .filter(r -> r.getAccount().getId().equals(accountId))
+                .toList();
+        return toSummary(record, outstandingPerDebt(siblings, Map.of(accountId, accountService.getBalance(accountId))));
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
@@ -166,8 +203,8 @@ public class DebtService {
         }
     }
 
-    private DebtSummary toSummary(DebtRecord record, Map<UUID, BigDecimal> balances) {
-        BigDecimal balance = balances.getOrDefault(record.getAccount().getId(), BigDecimal.ZERO);
+    private DebtSummary toSummary(DebtRecord record, Map<UUID, BigDecimal> outstanding) {
+        BigDecimal balance = outstanding.getOrDefault(record.getId(), BigDecimal.ZERO);
         return new DebtSummary(
                 record.getId(),
                 record.getPerson().getId(),

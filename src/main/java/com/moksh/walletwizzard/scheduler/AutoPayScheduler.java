@@ -54,7 +54,7 @@ public class AutoPayScheduler {
     }
 
     private void processSubscriptions(LocalDate today) {
-        subscriptionRepository.findUpcomingBills(today).forEach(sub -> {
+        subscriptionRepository.findDueForAutoPay(today).forEach(sub -> {
             try {
                 withUser(sub.getUser().getId(), () ->
                         subscriptionService.recordPayment(sub.getId(), today));

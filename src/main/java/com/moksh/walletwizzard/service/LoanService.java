@@ -56,10 +56,12 @@ public class LoanService {
 
         Account interestAccount = resolveInterestAccount(request);
 
+        // Against Opening Balance Equity it's an existing loan being brought into the books (no money moves).
+        boolean opening = accountService.getById(request.bankAccountId()).getType() == AccountType.EQUITY;
         accountingService.record(new RecordTransactionRequest(
                 request.startDate() != null ? request.startDate() : LocalDate.now(),
-                "Loan disbursement — " + request.name(),
-                EntryType.OPENING_BALANCE, null,
+                (opening ? "Opening balance — " : "Loan disbursement — ") + request.name(),
+                opening ? EntryType.OPENING_BALANCE : EntryType.TRANSFER, null,
                 buildDisbursementLines(request, loanAccount.getId()), null));
 
         User userRef = entityManager.getReference(User.class, TenantContext.getCurrentUser());
@@ -128,11 +130,18 @@ public class LoanService {
         if (request.interestAccountId() != null) {
             return accountService.getById(request.interestAccountId());
         }
-        AccountType fallbackType = request.direction() == LoanDirection.TAKEN
-                ? AccountType.EXPENSE : AccountType.INCOME;
-        return accountService.listAccounts(fallbackType).stream()
+        boolean taken = request.direction() == LoanDirection.TAKEN;
+        AccountType fallbackType = taken ? AccountType.EXPENSE : AccountType.INCOME;
+        // Prefer the dedicated seeded account; "first system account" was arbitrary and booked
+        // EMI interest to unrelated categories like "Food & Dining".
+        String preferredName = taken ? "Loan Interest" : "Interest Income";
+        List<Account> candidates = accountService.listAccounts(fallbackType).stream()
                 .filter(Account::isSystem)
+                .toList();
+        return candidates.stream()
+                .filter(a -> a.getName().equalsIgnoreCase(preferredName))
                 .findFirst()
+                .or(() -> candidates.stream().findFirst())
                 .orElseThrow(() -> new IllegalStateException(
                         "No system " + fallbackType + " account found. Provide an explicit interestAccountId."));
     }

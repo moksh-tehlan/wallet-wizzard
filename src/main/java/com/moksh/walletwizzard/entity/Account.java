@@ -1,5 +1,7 @@
 package com.moksh.walletwizzard.entity;
 
+import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.moksh.walletwizzard.enums.AccountSubType;
 import com.moksh.walletwizzard.enums.AccountType;
 import com.moksh.walletwizzard.enums.NormalBalance;
@@ -42,6 +44,7 @@ public class Account extends Auditable {
     @Column(name = "sub_type")
     private AccountSubType subType;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "parent_id")
     private Account parent;
@@ -55,6 +58,16 @@ public class Account extends Auditable {
     private boolean isActive = true;
 
     private String notes;
+
+    // Credit cards only: limit and billing cycle (day of month, 1–28).
+    @Column(name = "credit_limit", precision = 18, scale = 2)
+    private BigDecimal creditLimit;
+
+    @Column(name = "statement_day")
+    private Integer statementDay;
+
+    @Column(name = "due_day")
+    private Integer dueDay;
 
     @Version
     @Builder.Default

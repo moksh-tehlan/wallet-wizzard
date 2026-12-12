@@ -45,4 +45,27 @@ public interface GroupExpenseSplitRepository extends JpaRepository<GroupExpenseS
 
     @Query("SELECT s.expense.id FROM GroupExpenseSplit s JOIN s.expense e WHERE e.group.id = :groupId")
     List<UUID> findExpenseIdsByGroupId(UUID groupId);
+
+    /** All splits for a group in one query — avoids N+1 when iterating expenses. */
+    @Query("""
+            SELECT s FROM GroupExpenseSplit s
+            LEFT JOIN FETCH s.person
+            JOIN s.expense e
+            WHERE e.group.id = :groupId
+            ORDER BY e.date, s.createdAt
+            """)
+    List<GroupExpenseSplit> findAllByGroupId(UUID groupId);
+
+    /** All unsettled splits for a group — avoids 2N queries in getGroupBalance.
+     *  Fetches split.person and expense.paidByPerson to avoid lazy-load on access. */
+    @Query("""
+            SELECT s FROM GroupExpenseSplit s
+            LEFT JOIN FETCH s.person
+            JOIN FETCH s.expense e
+            LEFT JOIN FETCH e.paidByPerson
+            WHERE e.group.id = :groupId
+              AND s.isSettled = false
+            ORDER BY e.date, s.createdAt
+            """)
+    List<GroupExpenseSplit> findAllUnsettledByGroupId(UUID groupId);
 }
