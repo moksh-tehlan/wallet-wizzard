@@ -42,6 +42,18 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, UUID
             """)
     List<Subscription> findUpcomingBills(@Param("cutoff") LocalDate cutoff);
 
+    /** Due payments the scheduler may record by itself (auto-pay switched on). */
+    @Query("""
+            SELECT s FROM Subscription s
+            LEFT JOIN FETCH s.paymentAccount
+            LEFT JOIN FETCH s.categoryAccount
+            WHERE s.status = com.moksh.walletwizzard.enums.SubscriptionStatus.ACTIVE
+              AND s.autoPay = true
+              AND s.nextBillingDate IS NOT NULL
+              AND s.nextBillingDate <= :cutoff
+            """)
+    List<Subscription> findDueForAutoPay(@Param("cutoff") LocalDate cutoff);
+
     @Query("""
             SELECT s FROM Subscription s
             LEFT JOIN FETCH s.paymentAccount

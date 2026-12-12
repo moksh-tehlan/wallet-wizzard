@@ -55,6 +55,10 @@ public class ReportingService {
      * Only lines whose account type is INCOME or EXPENSE are counted.
      */
     public CashFlowDto getCashFlow(LocalDate from, LocalDate to) {
+        // No dates → default to current calendar month
+        LocalDate effectiveFrom = from != null ? from : LocalDate.now().withDayOfMonth(1);
+        LocalDate effectiveTo   = to   != null ? to   : LocalDate.now();
+
         String sql = """
                 SELECT
                     COALESCE(SUM(CASE WHEN a.type = 'INCOME'
@@ -67,13 +71,13 @@ public class ReportingService {
                 JOIN accounts a  ON jel.account_id       = a.id
                 JOIN journal_entries je ON jel.journal_entry_id = je.id
                 WHERE a.type IN ('INCOME', 'EXPENSE')
-                  AND (:from IS NULL OR je.date >= CAST(:from AS date))
-                  AND (:to   IS NULL OR je.date <= CAST(:to   AS date))
+                  AND je.date >= CAST(:from AS date)
+                  AND je.date <= CAST(:to   AS date)
                 """;
 
         Object[] row = (Object[]) em.createNativeQuery(sql)
-                .setParameter("from", from)
-                .setParameter("to", to)
+                .setParameter("from", effectiveFrom)
+                .setParameter("to", effectiveTo)
                 .getSingleResult();
 
         return CashFlowDto.of(from, to, decimal(row[0]), decimal(row[1]));
@@ -89,6 +93,9 @@ public class ReportingService {
      * percentageOfTotal is computed in Java after the query (requires the total).
      */
     public List<SpendingByCategoryDto> getSpendingByCategory(LocalDate from, LocalDate to) {
+        LocalDate effectiveFrom = from != null ? from : LocalDate.of(1900, 1, 1);
+        LocalDate effectiveTo   = to   != null ? to   : LocalDate.now();
+
         String sql = """
                 SELECT
                     a.id::text           AS account_id,
@@ -100,8 +107,8 @@ public class ReportingService {
                 JOIN accounts       a  ON jel.account_id       = a.id
                 JOIN journal_entries je ON jel.journal_entry_id = je.id
                 WHERE a.type = 'EXPENSE'
-                  AND (:from IS NULL OR je.date >= CAST(:from AS date))
-                  AND (:to   IS NULL OR je.date <= CAST(:to   AS date))
+                  AND je.date >= CAST(:from AS date)
+                  AND je.date <= CAST(:to   AS date)
                 GROUP BY a.id, a.name
                 HAVING COALESCE(SUM(
                     CASE WHEN jel.side = a.normal_balance THEN jel.amount ELSE -jel.amount END
@@ -111,8 +118,8 @@ public class ReportingService {
 
         @SuppressWarnings("unchecked")
         List<Object[]> rows = em.createNativeQuery(sql)
-                .setParameter("from", from)
-                .setParameter("to", to)
+                .setParameter("from", effectiveFrom)
+                .setParameter("to", effectiveTo)
                 .getResultList();
 
         BigDecimal total = rows.stream()
@@ -133,6 +140,9 @@ public class ReportingService {
     // ─────────────────────────────────────────────────────────────────────────
 
     public List<SpendingByMerchantDto> getSpendingByMerchant(LocalDate from, LocalDate to) {
+        LocalDate effectiveFrom = from != null ? from : LocalDate.of(1900, 1, 1);
+        LocalDate effectiveTo   = to   != null ? to   : LocalDate.now();
+
         String sql = """
                 SELECT
                     je.merchant,
@@ -145,8 +155,8 @@ public class ReportingService {
                 JOIN journal_entries je ON jel.journal_entry_id = je.id
                 WHERE a.type = 'EXPENSE'
                   AND je.merchant IS NOT NULL
-                  AND (:from IS NULL OR je.date >= CAST(:from AS date))
-                  AND (:to   IS NULL OR je.date <= CAST(:to   AS date))
+                  AND je.date >= CAST(:from AS date)
+                  AND je.date <= CAST(:to   AS date)
                 GROUP BY je.merchant
                 HAVING COALESCE(SUM(
                     CASE WHEN jel.side = a.normal_balance THEN jel.amount ELSE -jel.amount END
@@ -156,8 +166,8 @@ public class ReportingService {
 
         @SuppressWarnings("unchecked")
         List<Object[]> rows = em.createNativeQuery(sql)
-                .setParameter("from", from)
-                .setParameter("to", to)
+                .setParameter("from", effectiveFrom)
+                .setParameter("to", effectiveTo)
                 .getResultList();
 
         BigDecimal total = rows.stream()
@@ -240,6 +250,7 @@ public class ReportingService {
                     COALESCE(SUM(invested_amount), 0)              AS total_invested,
                     COALESCE(SUM(current_value - invested_amount), 0) AS total_gains
                 FROM investments
+                WHERE closed_at IS NULL -- redeemed ones already sit in a bank account
                 """;
         Object[] invRow = (Object[]) em.createNativeQuery(investmentSql).getSingleResult();
         BigDecimal totalInvested  = decimal(invRow[0]);
@@ -294,7 +305,7 @@ public class ReportingService {
             }
         }
 
-        String invSql = "SELECT COALESCE(SUM(current_value), 0) FROM investments";
+        String invSql = "SELECT COALESCE(SUM(current_value), 0) FROM investments WHERE closed_at IS NULL";
         BigDecimal investments = decimal(em.createNativeQuery(invSql).getSingleResult());
 
         // What account participants owe you: their share% of each shared liability's balance
@@ -316,7 +327,18 @@ public class ReportingService {
                 """;
         BigDecimal participantReceivables = decimal(em.createNativeQuery(participantSql).getSingleResult());
 
-        return LiquidNetWorthDto.of(today, cashAndBanks, receivables, participantReceivables, investments, creditCards, otherLiab);
+        // A long-term loan stays out of this figure, except installments that have come due and aren't paid yet.
+        String emisDueSql = """
+                SELECT COALESCE(SUM(li.total_amount), 0)
+                FROM loan_installments li
+                JOIN loans l ON l.id = li.loan_id
+                WHERE l.direction = 'TAKEN'
+                  AND li.status <> 'PAID'
+                  AND li.due_date <= CAST(:today AS date)
+                """;
+        BigDecimal emisDue = decimal(em.createNativeQuery(emisDueSql).setParameter("today", today).getSingleResult());
+
+        return LiquidNetWorthDto.of(today, cashAndBanks, receivables, participantReceivables, investments, creditCards, otherLiab, emisDue);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -406,29 +428,53 @@ public class ReportingService {
      * Also computes averages across all months in the range.
      */
     public MonthlyTrendDto getMonthlyTrend(int months) {
-        List<MonthlyTrendDto.MonthRow> rows = new ArrayList<>(months);
-        YearMonth current = YearMonth.now().minusMonths(1); // start from last complete month
+        // Single GROUP BY query replaces N sequential getCashFlow calls
+        LocalDate from = YearMonth.now().minusMonths(months).atDay(1);
+        LocalDate to   = YearMonth.now().minusMonths(1).atEndOfMonth();
 
-        for (int i = 0; i < months; i++) {
-            YearMonth ym = current.minusMonths(i);
-            CashFlowDto flow = getCashFlow(ym.atDay(1), ym.atEndOfMonth());
-            rows.add(new MonthlyTrendDto.MonthRow(
-                    ym.toString(),
-                    flow.totalIncome(),
-                    flow.totalExpenses(),
-                    flow.netSavings()
-            ));
-        }
+        String sql = """
+                SELECT
+                    TO_CHAR(DATE_TRUNC('month', je.date), 'YYYY-MM') AS month,
+                    COALESCE(SUM(CASE WHEN a.type = 'INCOME'
+                        THEN CASE WHEN jel.side = a.normal_balance THEN jel.amount ELSE -jel.amount END
+                        ELSE 0 END), 0) AS total_income,
+                    COALESCE(SUM(CASE WHEN a.type = 'EXPENSE'
+                        THEN CASE WHEN jel.side = a.normal_balance THEN jel.amount ELSE -jel.amount END
+                        ELSE 0 END), 0) AS total_expenses
+                FROM journal_entry_lines jel
+                JOIN accounts       a  ON jel.account_id       = a.id
+                JOIN journal_entries je ON jel.journal_entry_id = je.id
+                WHERE a.type IN ('INCOME', 'EXPENSE')
+                  AND je.date >= CAST(:from AS date)
+                  AND je.date <= CAST(:to   AS date)
+                GROUP BY DATE_TRUNC('month', je.date)
+                ORDER BY DATE_TRUNC('month', je.date) DESC
+                """;
 
+        @SuppressWarnings("unchecked")
+        List<Object[]> rawRows = em.createNativeQuery(sql)
+                .setParameter("from", from)
+                .setParameter("to", to)
+                .getResultList();
+
+        List<MonthlyTrendDto.MonthRow> rows = rawRows.stream()
+                .map(r -> new MonthlyTrendDto.MonthRow(
+                        (String) r[0],
+                        decimal(r[1]),
+                        decimal(r[2]),
+                        decimal(r[1]).subtract(decimal(r[2]))))
+                .toList();
+
+        int divisor = rows.isEmpty() ? 1 : rows.size();
         BigDecimal avgIncome = rows.stream()
                 .map(MonthlyTrendDto.MonthRow::income)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .divide(BigDecimal.valueOf(months), 2, RoundingMode.HALF_UP);
+                .divide(BigDecimal.valueOf(divisor), 2, RoundingMode.HALF_UP);
 
         BigDecimal avgExpenses = rows.stream()
                 .map(MonthlyTrendDto.MonthRow::expenses)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .divide(BigDecimal.valueOf(months), 2, RoundingMode.HALF_UP);
+                .divide(BigDecimal.valueOf(divisor), 2, RoundingMode.HALF_UP);
 
         return new MonthlyTrendDto(months, avgIncome, avgExpenses, avgIncome.subtract(avgExpenses), rows);
     }
@@ -738,28 +784,30 @@ public class ReportingService {
                 .setParameter("from", threeMonthsAgo).getSingleResult())
                 .setScale(2, RoundingMode.HALF_UP);
 
-        // Emergency fund: months of expenses covered
-        double monthsCovered = monthlyExpenses.compareTo(BigDecimal.ZERO) == 0 ? 99.0
+        // Emergency fund: months of expenses covered (null when no expense history yet)
+        Double monthsCovered = monthlyExpenses.compareTo(BigDecimal.ZERO) == 0 ? null
                 : cashAndBanks.divide(monthlyExpenses, 2, RoundingMode.HALF_UP).doubleValue();
-        String efStatus = monthsCovered < 1 ? "CRITICAL" : monthsCovered < 3 ? "LOW"
+        String efStatus = monthsCovered == null ? "UNKNOWN"
+                : monthsCovered < 1 ? "CRITICAL" : monthsCovered < 3 ? "LOW"
                 : monthsCovered < 6 ? "ADEQUATE" : "STRONG";
-        int efScore = (int) Math.min(monthsCovered / 6.0 * 40, 40); // max 40 pts
+        int efScore = monthsCovered == null ? 0 : (int) Math.min(monthsCovered / 6.0 * 40, 40);
 
-        // Savings rate
-        double savingsRate = monthlyIncome.compareTo(BigDecimal.ZERO) == 0 ? 0.0
+        // Savings rate (null when no income data yet)
+        Double savingsRate = monthlyIncome.compareTo(BigDecimal.ZERO) == 0 ? null
                 : monthlyIncome.subtract(monthlyExpenses)
                         .divide(monthlyIncome, 4, RoundingMode.HALF_UP)
                         .multiply(BigDecimal.valueOf(100)).doubleValue();
-        String srStatus = savingsRate < 10 ? "LOW" : savingsRate < 20 ? "MODERATE"
+        String srStatus = savingsRate == null ? "UNKNOWN"
+                : savingsRate < 10 ? "LOW" : savingsRate < 20 ? "MODERATE"
                 : savingsRate < 30 ? "GOOD" : "EXCELLENT";
-        int srScore = (int) Math.min(savingsRate / 30.0 * 35, 35); // max 35 pts
+        int srScore = savingsRate == null ? 0 : (int) Math.min(savingsRate / 30.0 * 35, 35);
 
-        // Debt-to-income
-        double dti = monthlyIncome.compareTo(BigDecimal.ZERO) == 0 ? 100.0
+        // Debt-to-income (null when no income data yet)
+        Double dti = monthlyIncome.compareTo(BigDecimal.ZERO) == 0 ? null
                 : monthlyEmi.divide(monthlyIncome, 4, RoundingMode.HALF_UP)
                         .multiply(BigDecimal.valueOf(100)).doubleValue();
-        String dtiStatus = dti < 35 ? "HEALTHY" : dti < 50 ? "MODERATE" : "HIGH";
-        int dtiScore = (int) Math.max(25 - (dti / 50.0 * 25), 0); // max 25 pts
+        String dtiStatus = dti == null ? "UNKNOWN" : dti < 35 ? "HEALTHY" : dti < 50 ? "MODERATE" : "HIGH";
+        int dtiScore = dti == null ? 0 : (int) Math.max(25 - (dti / 50.0 * 25), 0);
 
         int overallScore = Math.min(efScore + srScore + dtiScore, 100);
         String grade = overallScore >= 80 ? "A" : overallScore >= 65 ? "B"
@@ -776,7 +824,11 @@ public class ReportingService {
         if ("HIGH".equals(dtiStatus)) {
             recommendations.add("EMI burden is " + String.format("%.1f", dti) + "% of income — consider prepaying high-interest loans");
         }
-        if (recommendations.isEmpty()) {
+        boolean anyUnknown = "UNKNOWN".equals(efStatus) || "UNKNOWN".equals(srStatus) || "UNKNOWN".equals(dtiStatus);
+        if (recommendations.isEmpty() && anyUnknown) {
+            // Unknown metrics score 0, so "healthy" would contradict the score shown next to it.
+            recommendations.add("Not enough history yet — record your income and expenses for a month to get a meaningful score");
+        } else if (recommendations.isEmpty()) {
             recommendations.add("Finances look healthy — consider investing surplus for long-term wealth building");
         }
 

@@ -1,11 +1,13 @@
 package com.moksh.walletwizzard.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreType;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
 
 import java.util.UUID;
 
+@JsonIgnoreType
 @Entity
 @Table(name = "users")
 @Getter
@@ -29,6 +31,10 @@ public class User extends Auditable {
     @Column(nullable = false, length = 3)
     @Builder.Default
     private String currency = "INR";
+
+    /** BCrypt hash. Null for OAuth-only users. */
+    @Column(name = "password_hash")
+    private String passwordHash;
 
     @Version
     private Long version;

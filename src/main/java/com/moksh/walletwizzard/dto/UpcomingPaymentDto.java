@@ -10,5 +10,7 @@ public record UpcomingPaymentDto(
         String name,
         LocalDate dueDate,
         BigDecimal amount,
-        String detail
+        String detail,
+        /** TAKEN (you pay) or GIVEN (you receive) for loan installments; null for other kinds. */
+        String direction
 ) {}

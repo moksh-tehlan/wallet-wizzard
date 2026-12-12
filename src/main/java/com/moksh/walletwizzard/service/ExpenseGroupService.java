@@ -186,20 +186,31 @@ public class ExpenseGroupService {
     // ─────────────────────────────────────────────────────────────────────────
 
     public List<GroupSummaryDto> listGroups() {
-        return groupRepo.findByIsActiveTrueOrderByCreatedAtDesc().stream()
+        List<ExpenseGroup> groups = groupRepo.findByIsActiveTrueOrderByCreatedAtDesc();
+        // Batch fetch counts and sums — avoids 2N per-group queries
+        Map<UUID, Long> memberCounts = memberRepo.countPerGroup().stream()
+                .collect(Collectors.toMap(r -> (UUID) r[0], r -> (Long) r[1]));
+        Map<UUID, BigDecimal> expenseTotals = expenseRepo.sumTotalAmountPerGroup().stream()
+                .collect(Collectors.toMap(r -> (UUID) r[0], r -> (BigDecimal) r[1]));
+
+        return groups.stream()
                 .map(g -> new GroupSummaryDto(
                         g.getId(),
                         g.getName(),
-                        memberRepo.countByGroupId(g.getId()),
-                        expenseRepo.sumTotalAmountByGroupId(g.getId()),
+                        memberCounts.getOrDefault(g.getId(), 0L).intValue(),
+                        expenseTotals.getOrDefault(g.getId(), BigDecimal.ZERO),
                         g.getNotes()))
                 .toList();
     }
 
     public List<GroupExpenseDto> listGroupExpenses(UUID groupId) {
         requireGroup(groupId);
-        return expenseRepo.findByGroupIdOrderByDateDesc(groupId).stream()
-                .map(e -> toExpenseDto(e, splitRepo.findByExpenseId(e.getId())))
+        List<GroupExpense> expenses = expenseRepo.findByGroupIdOrderByDateDesc(groupId);
+        // Batch fetch all splits for the group, then group by expense ID
+        Map<UUID, List<GroupExpenseSplit>> splitsByExpense = splitRepo.findAllByGroupId(groupId).stream()
+                .collect(Collectors.groupingBy(s -> s.getExpense().getId()));
+        return expenses.stream()
+                .map(e -> toExpenseDto(e, splitsByExpense.getOrDefault(e.getId(), List.of())))
                 .toList();
     }
 
@@ -211,23 +222,30 @@ public class ExpenseGroupService {
         ExpenseGroup group = requireGroup(groupId);
         List<GroupMember> members = memberRepo.findByGroupIdWithPerson(groupId);
 
+        // Single query for all unsettled splits — avoids 2N per-member queries
+        List<GroupExpenseSplit> allUnsettled = splitRepo.findAllUnsettledByGroupId(groupId);
+
+        // theyOweYou: split.person is a member (non-owner paid by owner)
+        Map<UUID, BigDecimal> theyOweYouMap = allUnsettled.stream()
+                .filter(s -> s.getPerson() != null)
+                .collect(Collectors.groupingBy(
+                        s -> s.getPerson().getId(),
+                        Collectors.reducing(BigDecimal.ZERO, GroupExpenseSplit::getShareAmount, BigDecimal::add)));
+
+        // youOweThem: split.person is null (owner's share on expense paid by that member)
+        Map<UUID, BigDecimal> youOweThemMap = allUnsettled.stream()
+                .filter(s -> s.getPerson() == null && s.getExpense().getPaidByPerson() != null)
+                .collect(Collectors.groupingBy(
+                        s -> s.getExpense().getPaidByPerson().getId(),
+                        Collectors.reducing(BigDecimal.ZERO, GroupExpenseSplit::getShareAmount, BigDecimal::add)));
+
         List<GroupBalanceDto.MemberBalance> balances = members.stream()
                 .map(m -> {
                     UUID personId = m.getPerson().getId();
-                    String personName = m.getPerson().getName();
-
-                    BigDecimal theyOweYou = splitRepo
-                            .findUnsettledSplitsOwedByPerson(groupId, personId).stream()
-                            .map(GroupExpenseSplit::getShareAmount)
-                            .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-                    BigDecimal youOweThem = splitRepo
-                            .findUnsettledSplitsOwedToPerson(groupId, personId).stream()
-                            .map(GroupExpenseSplit::getShareAmount)
-                            .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-                    BigDecimal net = theyOweYou.subtract(youOweThem);
-                    return new GroupBalanceDto.MemberBalance(personId, personName, theyOweYou, youOweThem, net);
+                    BigDecimal theyOweYou = theyOweYouMap.getOrDefault(personId, BigDecimal.ZERO);
+                    BigDecimal youOweThem = youOweThemMap.getOrDefault(personId, BigDecimal.ZERO);
+                    return new GroupBalanceDto.MemberBalance(personId, m.getPerson().getName(),
+                            theyOweYou, youOweThem, theyOweYou.subtract(youOweThem));
                 })
                 .toList();
 
@@ -298,11 +316,15 @@ public class ExpenseGroupService {
                 .map(m -> m.getPerson().getId())
                 .collect(Collectors.toSet());
 
+        // Batch fetch all splits for the group — avoids N queries inside the expense loop
+        Map<UUID, List<GroupExpenseSplit>> splitsByExpense = splitRepo.findAllByGroupId(groupId).stream()
+                .collect(Collectors.groupingBy(s -> s.getExpense().getId()));
+
         BigDecimal totalExpenses = BigDecimal.ZERO;
 
         for (GroupExpense expense : expenses) {
             totalExpenses = totalExpenses.add(expense.getTotalAmount());
-            List<GroupExpenseSplit> splits = splitRepo.findByExpenseId(expense.getId());
+            List<GroupExpenseSplit> splits = splitsByExpense.getOrDefault(expense.getId(), List.of());
 
             BigDecimal perShare = expense.getTotalAmount()
                     .divide(BigDecimal.valueOf(totalParticipants), 4, RoundingMode.HALF_UP);

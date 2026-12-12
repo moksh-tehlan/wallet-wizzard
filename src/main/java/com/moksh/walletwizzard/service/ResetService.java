@@ -46,6 +46,9 @@ public class ResetService {
         deleteWhere("journal_entry_lines", userId);
         deleteWhere("journal_entries", userId);
 
+        // Budgets point at category accounts; snapshots are derived from the deleted ledger.
+        deleteWhere("budgets", userId);
+        deleteWhere("net_worth_snapshots", userId);
         deleteWhere("tags", userId);
         deleteWhere("people", userId);
         deleteWhere("accounts", userId);

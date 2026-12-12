@@ -16,5 +16,9 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, UUID> 
 
     int countByGroupId(UUID groupId);
 
+    /** Returns [groupId, count] for all groups in one query. */
+    @Query("SELECT gm.group.id, COUNT(gm) FROM GroupMember gm GROUP BY gm.group.id")
+    List<Object[]> countPerGroup();
+
     void deleteByGroupId(UUID groupId);
 }

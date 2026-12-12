@@ -11,6 +11,8 @@ public record LiquidNetWorthDto(
         BigDecimal investments,
         BigDecimal creditCardDebt,
         BigDecimal otherLiabilities,
+        /** EMIs on borrowed loans that have fallen due and aren't paid: the only part of a loan that's short-term. */
+        BigDecimal emisDue,
         BigDecimal liquidNetWorth
 ) {
     public static LiquidNetWorthDto of(LocalDate date,
@@ -19,14 +21,16 @@ public record LiquidNetWorthDto(
                                        BigDecimal participantReceivables,
                                        BigDecimal investments,
                                        BigDecimal creditCardDebt,
-                                       BigDecimal otherLiabilities) {
+                                       BigDecimal otherLiabilities,
+                                       BigDecimal emisDue) {
         BigDecimal liquidNetWorth = cashAndBanks
                 .add(receivables)
                 .add(participantReceivables)
                 .add(investments)
                 .subtract(creditCardDebt)
-                .subtract(otherLiabilities);
+                .subtract(otherLiabilities)
+                .subtract(emisDue);
         return new LiquidNetWorthDto(date, cashAndBanks, receivables, participantReceivables,
-                investments, creditCardDebt, otherLiabilities, liquidNetWorth);
+                investments, creditCardDebt, otherLiabilities, emisDue, liquidNetWorth);
     }
 }

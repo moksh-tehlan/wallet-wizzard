@@ -9,6 +9,7 @@ import com.moksh.walletwizzard.entity.JournalEntry;
 import com.moksh.walletwizzard.entity.JournalEntryLine;
 import com.moksh.walletwizzard.entity.User;
 import com.moksh.walletwizzard.enums.EntryType;
+import com.moksh.walletwizzard.exception.InvalidInputException;
 import com.moksh.walletwizzard.enums.EntrySide;
 import com.moksh.walletwizzard.exception.DuplicateReferenceException;
 import com.moksh.walletwizzard.exception.ResourceNotFoundException;
@@ -73,14 +74,22 @@ public class AccountingService {
                 .orElseThrow(() -> new ResourceNotFoundException("Journal entry", id));
     }
 
+    // Open-ended date filters use these bounds instead of null: PostgreSQL can't infer the type of a
+    // null bind parameter in "(:from IS NULL OR ...)" and fails with "could not determine data type".
+    private static final LocalDate MIN_DATE = LocalDate.of(1900, 1, 1);
+    private static final LocalDate MAX_DATE = LocalDate.of(9999, 12, 31);
+
     public List<JournalEntry> getTransactions(TransactionFilter filter) {
-        var pageable = PageRequest.of(0, filter.limit());
+        var pageable = PageRequest.of(filter.offset() / filter.limit(), filter.limit());
+        LocalDate from = filter.from() != null ? filter.from() : MIN_DATE;
+        LocalDate to = filter.to() != null ? filter.to() : MAX_DATE;
         if (filter.accountId() != null) {
-            return journalEntryRepository.findByAccountWithLines(
-                    filter.accountId(), filter.from(), filter.to(), pageable);
+            return journalEntryRepository.findByAccountWithLines(filter.accountId(), from, to, pageable);
         }
-        return journalEntryRepository.findByFiltersWithLines(
-                filter.from(), filter.to(), filter.entryType(), pageable);
+        if (filter.entryType() != null) {
+            return journalEntryRepository.findByFiltersAndTypeWithLines(from, to, filter.entryType(), pageable);
+        }
+        return journalEntryRepository.findByFiltersWithLines(from, to, pageable);
     }
 
     public List<JournalEntry> getByReference(UUID referenceId) {
@@ -90,6 +99,14 @@ public class AccountingService {
     @Transactional
     public JournalEntry voidEntry(UUID entryId) {
         JournalEntry original = getById(entryId);
+        // The reversal links back to the original via referenceId, so clients can pair them
+        // and a second void is rejected instead of double-reversing the balances.
+        if (original.getEntryType() == EntryType.ADJUSTMENT && original.getDescription().startsWith("VOID — ")) {
+            throw new InvalidInputException("This entry is itself a void reversal and can't be voided.");
+        }
+        if (journalEntryRepository.existsByReferenceIdAndEntryType(entryId, EntryType.ADJUSTMENT)) {
+            throw new InvalidInputException("This transaction has already been voided.");
+        }
         List<LineRequest> reversed = original.getLines().stream()
                 .map(l -> new LineRequest(
                         l.getAccount().getId(),
@@ -102,7 +119,7 @@ public class AccountingService {
                 LocalDate.now(),
                 "VOID — " + original.getDescription(),
                 EntryType.ADJUSTMENT,
-                null,
+                entryId,
                 reversed, null));
     }
 

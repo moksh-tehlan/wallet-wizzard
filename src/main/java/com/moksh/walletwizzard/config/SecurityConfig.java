@@ -5,6 +5,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -24,8 +25,29 @@ public class SecurityConfig {
     private static final IpAddressMatcher LOCALHOST_V6 = new IpAddressMatcher("::1");
 
     private final TenantFilter tenantFilter;
+    private final JwtConfig jwtConfig;
 
+    /** Android REST API — validated with our own HS256 JWT. */
     @Bean
+    @Order(1)
+    @Profile("!local")
+    public SecurityFilterChain apiFilterChain(HttpSecurity http) throws Exception {
+        http
+                .securityMatcher("/api/**")
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .csrf(AbstractHttpConfigurer::disable)
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh").permitAll()
+                        .anyRequest().authenticated())
+                .oauth2ResourceServer(oauth2 ->
+                        oauth2.jwt(jwt -> jwt.decoder(jwtConfig.apiJwtDecoder())))
+                .addFilterAfter(tenantFilter, BearerTokenAuthenticationFilter.class);
+        return http.build();
+    }
+
+    /** MCP + OAuth endpoints — validated with the external JWT issuer (Cognito). */
+    @Bean
+    @Order(2)
     @Profile("!local")
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
@@ -33,7 +55,6 @@ public class SecurityConfig {
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
-                        // GET / is the nginx upstream health check — localhost only
                         .requestMatchers(HttpMethod.GET, "/")
                             .access((a, ctx) -> new AuthorizationDecision(
                                 LOCALHOST_V4.matches(ctx.getRequest()) ||
@@ -50,9 +71,7 @@ public class SecurityConfig {
                         ).permitAll()
                         .anyRequest().authenticated()
                 )
-                .oauth2ResourceServer(oauth2 ->
-                        oauth2.jwt(jwt -> {})
-                )
+                .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> {}))
                 .addFilterAfter(tenantFilter, BearerTokenAuthenticationFilter.class);
 
         return http.build();

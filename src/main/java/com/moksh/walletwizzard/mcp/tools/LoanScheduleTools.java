@@ -167,14 +167,9 @@ public class LoanScheduleTools {
     @McpTool(
             name = "settle_loan_participant",
             description = """
-                    Records that a loan participant has paid you back some or all of what they owe.
-                    Adds the amount to their settledAmount, reducing their outstandingShareAmount in
-                    get_loan_share_summary and their netBalance in get_person_balance.
-
-                    Use this when a co-borrower hands you cash or transfers money to settle their
-                    accumulated EMI share. This does NOT create a journal entry — it only updates the
-                    tracking counter. If you want the bank account to reflect the receipt, also use
-                    record_transaction or settle_debt.
+                    Records a co-borrower paying you back their share of a loan you've been paying.
+                    Posts the receipt to the ledger: money into bankAccountId, credited to the
+                    "Loan Reimbursements" income account, and adds to their settled amount.
 
                     Call get_loan_share_summary(loanId) first to see how much they currently owe.
                     """,
@@ -183,7 +178,9 @@ public class LoanScheduleTools {
     public LoanShareSummaryDto settleParticipantShare(
             @McpArg(name = "loanId", description = "UUID of the loan", required = true) String loanId,
             @McpArg(name = "personId", description = "UUID of the person (participant)", required = true) String personId,
-            @McpArg(name = "amount", description = "Amount they have paid you back (positive number)", required = true) String amount
+            @McpArg(name = "amount", description = "Amount they have paid you back (positive number)", required = true) String amount,
+            @McpArg(name = "bankAccountId", description = "UUID of the bank/cash account the money arrived in", required = true) String bankAccountId,
+            @McpArg(name = "date", description = "Date received (YYYY-MM-DD); defaults to today", required = false) String date
     ) {
         BigDecimal settled = McpInputs.requireAmount(amount, "amount");
         if (settled.compareTo(BigDecimal.ZERO) <= 0) {
@@ -192,7 +189,9 @@ public class LoanScheduleTools {
         loanScheduleService.settleParticipantShare(
                 McpInputs.requireUuid(loanId, "loanId"),
                 McpInputs.requireUuid(personId, "personId"),
-                settled
+                settled,
+                McpInputs.requireUuid(bankAccountId, "bankAccountId"),
+                date != null && !date.isBlank() ? java.time.LocalDate.parse(date.trim()) : null
         );
         return loanScheduleService.getShareSummary(McpInputs.requireUuid(loanId, "loanId"));
     }

@@ -1,5 +1,8 @@
 package com.moksh.walletwizzard.service;
 
+import com.moksh.walletwizzard.entity.Person;
+import com.moksh.walletwizzard.enums.AccountSubType;
+import com.moksh.walletwizzard.enums.AccountType;
 import com.moksh.walletwizzard.config.TenantContext;
 import com.moksh.walletwizzard.dto.*;
 import com.moksh.walletwizzard.entity.*;
@@ -173,11 +176,33 @@ public class LoanScheduleService {
 
     // ── Participants ─────────────────────────────────────────────────────────
 
+    /**
+     * A co-borrower paying back their share. You paid the EMIs in full, so the money they send is a
+     * reimbursement: DEBIT the account it arrived in, CREDIT "Loan Reimbursements" (income), mirroring
+     * how group settlements use "Group Reimbursements".
+     */
     @Transactional
-    public LoanParticipant settleParticipantShare(UUID loanId, UUID personId, BigDecimal amount) {
+    public LoanParticipant settleParticipantShare(UUID loanId, UUID personId, BigDecimal amount,
+                                                  UUID bankAccountId, LocalDate date) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new InvalidInputException("Settlement amount must be greater than zero.");
+        }
         LoanParticipant participant = participantRepository.findByLoanIdAndPersonId(loanId, personId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Participant not found for loan " + loanId + " and person " + personId));
+        Loan loan = requireLoan(loanId);
+        Person person = personService.getById(personId);
+        Account reimbursements = accountService.findOrCreateAccount(new CreateAccountRequest(
+                "Loan Reimbursements", AccountType.INCOME, AccountSubType.INCOME_ACCOUNT,
+                null, "Auto-created for co-borrower repayments"));
+        accountingService.record(new RecordTransactionRequest(
+                date != null ? date : LocalDate.now(),
+                "Co-borrower repayment — " + person.getName() + " → " + loan.getName(),
+                EntryType.LOAN_PAYMENT, null, // referenceId is a unique idempotency key: a loan gets many repayments
+                List.of(
+                        new LineRequest(bankAccountId, amount, EntrySide.DEBIT, "Received from " + person.getName()),
+                        new LineRequest(reimbursements.getId(), amount, EntrySide.CREDIT, "Share of " + loan.getName())
+                ), null));
         BigDecimal current = participant.getSettledAmount() != null ? participant.getSettledAmount() : BigDecimal.ZERO;
         participant.setSettledAmount(current.add(amount));
         log.info("Settled ₹{} for participant {} on loan {}", amount, personId, loanId);
@@ -268,9 +293,10 @@ public class LoanScheduleService {
                 ? java.util.Map.of()
                 : accountService.getBalancesForAccounts(accountIds);
 
+        java.util.Map<UUID, BigDecimal> perDebt = DebtService.outstandingPerDebt(debtRecords, balances);
         List<PersonBalanceDto.DirectDebtView> directDebts = debtRecords.stream()
                 .map(dr -> {
-                    BigDecimal bal = balances.getOrDefault(dr.getAccount().getId(), BigDecimal.ZERO);
+                    BigDecimal bal = perDebt.getOrDefault(dr.getId(), BigDecimal.ZERO);
                     return new PersonBalanceDto.DirectDebtView(
                             dr.getId(), dr.getDirection(), dr.getDescription(),
                             dr.getOriginalAmount(), bal, dr.getDueDate()
@@ -361,7 +387,8 @@ public class LoanScheduleService {
                         i.getLoan().getName(),
                         i.getDueDate(),
                         i.getTotalAmount(),
-                        "Installment #" + i.getInstallmentNo() + " (" + i.getStatus() + ")"
+                        "Installment #" + i.getInstallmentNo() + " (" + i.getStatus() + ")",
+                        i.getLoan().getDirection().name()
                 ))
                 .toList();
     }

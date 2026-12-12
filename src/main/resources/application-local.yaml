@@ -3,6 +3,12 @@
 # Never commit secrets; this file is safe to commit because it has no real credentials.
 
 spring:
+  flyway:
+    # db/local holds local-only migrations (dev-user setup); production only runs db/migration.
+    locations: classpath:db/migration,classpath:db/local
+    placeholders:
+      local_user_email: ${LOCAL_USER_EMAIL:}
+      local_user_password_hash: ${LOCAL_USER_PASSWORD_HASH:}
   cloud:
     aws:
       appconfig:
@@ -33,6 +39,20 @@ logging:
     org.hibernate.SQL: DEBUG
     org.hibernate.orm.jdbc.bind: TRACE
     org.flywaydb: DEBUG
+
+management:
+  tracing:
+    sampling:
+      probability: 0.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: http://localhost:4318
+    logging:
+      export:
+        otlp:
+          endpoint: http://localhost:4318
 
 app:
   oauth:

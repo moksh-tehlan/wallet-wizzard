@@ -41,6 +41,7 @@ public interface InvestmentRepository extends JpaRepository<Investment, UUID> {
             SELECT i FROM Investment i
             LEFT JOIN FETCH i.account
             WHERE i.maturityDate IS NOT NULL
+              AND i.closedAt IS NULL
               AND i.maturityDate <= :cutoff
             ORDER BY i.maturityDate
             """)

@@ -18,14 +18,18 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import java.io.IOException;
 import java.util.UUID;
 
 /**
  * Local-only security config — active when SPRING_PROFILES_ACTIVE=local.
  *
- * Permits all requests without JWT validation and injects a hardcoded
- * test user into TenantContext so RLS and service logic still work end-to-end.
+ * Permits all requests. A request carrying a valid login token runs as that user (so several local
+ * accounts can coexist); a request with no token runs as the hardcoded dev user (curl, local tools).
+ * An invalid or expired token gets 401, so a client never silently sees another user's data.
  * Never loaded in staging or production.
  */
 @Slf4j
@@ -39,6 +43,7 @@ public class LocalSecurityConfig {
             UUID.fromString("00000000-0000-7000-8000-000000000001");
 
     private final UserService userService;
+    private final JwtConfig jwtConfig;
 
     @Bean
     public SecurityFilterChain localFilterChain(HttpSecurity http) throws Exception {
@@ -47,7 +52,7 @@ public class LocalSecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
-                .addFilterBefore(new LocalTenantFilter(userService),
+                .addFilterBefore(new LocalTenantFilter(userService, jwtConfig.apiJwtDecoder()),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
@@ -55,9 +60,11 @@ public class LocalSecurityConfig {
     private static class LocalTenantFilter extends OncePerRequestFilter {
 
         private final UserService userService;
+        private final JwtDecoder jwtDecoder;
 
-        LocalTenantFilter(UserService userService) {
+        LocalTenantFilter(UserService userService, JwtDecoder jwtDecoder) {
             this.userService = userService;
+            this.jwtDecoder = jwtDecoder;
         }
 
         @Override
@@ -65,9 +72,31 @@ public class LocalSecurityConfig {
                                         HttpServletResponse response,
                                         FilterChain chain) throws ServletException, IOException {
             try {
-                TenantContext.setCurrentUser(LOCAL_USER_ID);
-                userService.findOrCreate(new UserRegistrationRequest(
-                        LOCAL_USER_ID, "dev@local.test", "Local Dev User"));
+                String header = request.getHeader("Authorization");
+                if (header != null && header.startsWith("Bearer ")) {
+                    try {
+                        Jwt jwt = jwtDecoder.decode(header.substring(7));
+                        UUID userId = UUID.fromString(jwt.getSubject());
+                        TenantContext.setCurrentUser(userId);
+                        // Same as the production TenantFilter: make sure the user and their default accounts
+                        // exist, seeded under their own RLS context (registration runs without one).
+                        String email = jwt.getClaimAsString("email");
+                        String name = jwt.getClaimAsString("name");
+                        userService.findOrCreate(new UserRegistrationRequest(userId,
+                                email != null ? email : userId + "@local.test", name != null ? name : "User"));
+                    } catch (JwtException | IllegalArgumentException e) {
+                        // Auth endpoints must still work with a stale token (login, refresh, register).
+                        if (!request.getRequestURI().startsWith("/api/auth/")) {
+                            response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired token");
+                            return;
+                        }
+                        TenantContext.setCurrentUser(LOCAL_USER_ID);
+                    }
+                } else {
+                    TenantContext.setCurrentUser(LOCAL_USER_ID);
+                    userService.findOrCreate(new UserRegistrationRequest(
+                            LOCAL_USER_ID, "dev@local.test", "Local Dev User"));
+                }
                 chain.doFilter(request, response);
             } finally {
                 TenantContext.clear();

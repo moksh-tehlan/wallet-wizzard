@@ -1,5 +1,6 @@
 package com.moksh.walletwizzard.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.moksh.walletwizzard.enums.EntryType;
 import jakarta.persistence.*;
 import lombok.*;
@@ -24,6 +25,7 @@ public class JournalEntry extends Auditable {
     @Column(updatable = false, nullable = false)
     private UUID id;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false, updatable = false)
     private User user;

@@ -135,10 +135,13 @@ public class AccountService {
         if (account.isSystem()) {
             throw new InvalidInputException("System accounts cannot be deleted.");
         }
-        if (accountRepository.hasTransactions(id)) {
+        // Deactivation is a soft delete (history stays), so the only thing that matters is that no
+        // money is left in it; otherwise net worth would silently drop or jump.
+        BigDecimal balance = getBalance(id);
+        if (balance.signum() != 0) {
             throw new InvalidInputException(
-                    "Account '" + account.getName() + "' has transactions and cannot be deleted. "
-                    + "Use void_transaction to reverse entries first, or use reset_account to wipe everything.");
+                    "'" + account.getName() + "' still has a balance of ₹" + balance.abs().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                    + ". Move or settle it to ₹0 first, then deactivate.");
         }
         log.info("Deactivating account {}", id);
         account.setActive(false);

@@ -15,7 +15,10 @@ public enum AccountSubType {
 
     // ── INCOME / EXPENSE ─────────────────────────────────────────────────────
     INCOME_ACCOUNT(null),
-    EXPENSE_ACCOUNT(null);
+    EXPENSE_ACCOUNT(null),
+
+    // ── EQUITY ───────────────────────────────────────────────────────────────
+    EQUITY(null);
 
     /** Name of the system group account that should be the parent, or null for no auto-parent. */
     public final String defaultParentName;
