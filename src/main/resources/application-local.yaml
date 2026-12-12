@@ -55,6 +55,9 @@ management:
           endpoint: http://localhost:4318
 
 app:
+  jwt:
+    # Local development only; production gets JWT_SECRET from Secrets Manager.
+    secret: ${JWT_SECRET:walletwizzard-local-dev-secret-not-for-production-use!}
   oauth:
     client-id: local-dev-client
     cognito-domain: localhost

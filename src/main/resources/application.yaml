@@ -116,5 +116,6 @@ app:
     cognito-domain: ${COGNITO_DOMAIN}
     base-url: ${APP_BASE_URL:http://localhost:8080}
   jwt:
-    secret: ${JWT_SECRET:walletwizzard-dev-secret-key-must-be-at-least-32-chars-long!}
+    # No fallback: a missing JWT_SECRET must stop startup, never sign tokens with a known key.
+    secret: ${JWT_SECRET}
     expiration: ${JWT_EXPIRATION:86400}
