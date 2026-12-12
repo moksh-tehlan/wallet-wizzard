@@ -57,6 +57,11 @@ public class UserService {
                 .passwordHash(passwordEncoder.encode(password))
                 .build();
         user = userRepository.save(user);
+        // Registration has no signed-in user, so RLS would reject the new user's default accounts.
+        // Act as the new user for the rest of this transaction (is_local = true), like authenticate() does.
+        em.createNativeQuery("SELECT set_config('app.current_user_id', :uid, true)")
+                .setParameter("uid", user.getId().toString())
+                .getSingleResult();
         accountSeeder.seedDefaultAccounts(user);
         log.info("Registered new user {} ({})", email, user.getId());
         return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName());
