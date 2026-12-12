@@ -3,6 +3,12 @@
 # Never commit secrets; this file is safe to commit because it has no real credentials.
 
 spring:
+  flyway:
+    # db/local holds local-only migrations (dev-user setup); production only runs db/migration.
+    locations: classpath:db/migration,classpath:db/local
+    placeholders:
+      local_user_email: ${LOCAL_USER_EMAIL:}
+      local_user_password_hash: ${LOCAL_USER_PASSWORD_HASH:}
   cloud:
     aws:
       appconfig:
