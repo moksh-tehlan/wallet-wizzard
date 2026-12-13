@@ -65,6 +65,24 @@ spring:
           issuer-uri: ${JWT_ISSUER_URI}
 
   ai:
+    # In-app AI assistant. Off unless AI_CHAT_MODEL=openai and OPENAI_API_KEY are set (see AiService).
+    model:
+      chat: ${AI_CHAT_MODEL:none}
+      embedding: none
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+    openai:
+      api-key: ${OPENAI_API_KEY:not-set}
+      chat:
+        options:
+          model: ${OPENAI_MODEL:gpt-6.2-sol}
+          temperature: 1.0            # GPT-5 models accept only the default
+          max-completion-tokens: 4000 # caps each reply (and its cost)
+          # Chat and insights use the Responses API (ResponsesAgent); reasoning models take low/medium/high/xhigh.
+          reasoning-effort: ${OPENAI_REASONING_EFFORT:low}
     mcp:
       server:
         name: walletwizzard

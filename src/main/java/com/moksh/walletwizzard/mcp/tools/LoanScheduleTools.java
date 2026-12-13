@@ -201,6 +201,8 @@ public class LoanScheduleTools {
             description = """
                     Lists loan installments due within the next N days.
                     Shows both DUE (already past due) and SCHEDULED (upcoming) installments.
+                    direction: TAKEN = a loan you took, you pay this EMI; GIVEN = a loan you gave, the borrower pays
+                    YOU (money coming in, not a payment of yours).
                     Use alongside get_upcoming_bills for a complete payment picture.
                     """,
             annotations = @McpTool.McpAnnotations(readOnlyHint = true)
