@@ -1,5 +1,6 @@
 package com.moksh.walletwizzard.api;
 
+import com.moksh.walletwizzard.dto.UpdateTransactionRequest;
 import com.moksh.walletwizzard.dto.JournalEntryDto;
 import com.moksh.walletwizzard.dto.RecordTransactionRequest;
 import com.moksh.walletwizzard.dto.TransactionFilter;
@@ -46,6 +47,13 @@ public class TransactionController {
     @GetMapping("/{id}")
     public JournalEntry get(@PathVariable UUID id) {
         return accountingService.getById(id);
+    }
+
+    // Mapped inside the transaction so lazy relations load before it closes (open-in-view is off).
+    @Transactional
+    @PatchMapping("/{id}")
+    public JournalEntryDto update(@PathVariable UUID id, @Valid @RequestBody UpdateTransactionRequest request) {
+        return JournalEntryDto.from(accountingService.update(id, request));
     }
 
     // Mapped inside the transaction so lazy relations load before it closes (open-in-view is off).

@@ -4,6 +4,8 @@ import com.moksh.walletwizzard.config.TenantContext;
 import com.moksh.walletwizzard.dto.LineRequest;
 import com.moksh.walletwizzard.dto.RecordTransactionRequest;
 import com.moksh.walletwizzard.dto.TransactionFilter;
+import com.moksh.walletwizzard.dto.UpdateTransactionRequest;
+import com.moksh.walletwizzard.enums.AccountSubType;
 import com.moksh.walletwizzard.entity.Account;
 import com.moksh.walletwizzard.entity.JournalEntry;
 import com.moksh.walletwizzard.entity.JournalEntryLine;
@@ -27,6 +29,7 @@ import org.springframework.validation.annotation.Validated;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -121,6 +124,83 @@ public class AccountingService {
                 EntryType.ADJUSTMENT,
                 entryId,
                 reversed, null));
+    }
+
+    /** Accounts a plain transaction moves money between; anything else belongs to a loan, IOU or opening balance. */
+    private static final Set<AccountSubType> PLAIN_ACCOUNTS = Set.of(
+            AccountSubType.BANK_ACCOUNT, AccountSubType.CASH_AND_WALLET, AccountSubType.CREDIT_CARD,
+            AccountSubType.EXPENSE_ACCOUNT, AccountSubType.INCOME_ACCOUNT);
+
+    /**
+     * Edits a transaction in place. Date, description and merchant always; the lines (amount, category,
+     * accounts) only for a plain expense/income/transfer, so loans, IOUs and group splits can't drift
+     * from the records that point at them.
+     */
+    @Transactional
+    public JournalEntry update(UUID entryId, @Valid UpdateTransactionRequest request) {
+        JournalEntry entry = getById(entryId);
+        if (isVoidReversal(entry)) {
+            throw new InvalidInputException("A void reversal can't be edited.");
+        }
+        entry.setDate(request.date());
+        entry.setDescription(request.description().trim());
+        entry.setMerchant(request.merchant() == null || request.merchant().isBlank() ? null : request.merchant().trim());
+
+        if (request.lines() != null && !sameLines(entry, request)) {
+            String reason = moneyLockedReason(entry);
+            if (reason != null) throw new InvalidInputException(reason);
+            validateBalance(request.lines());
+            if (request.lines().size() != 2) {
+                throw new InvalidInputException("A simple transaction has exactly two lines.");
+            }
+            for (LineRequest l : request.lines()) {
+                Account account = entityManager.find(Account.class, l.accountId());
+                if (account == null) throw new ResourceNotFoundException("Account", l.accountId());
+                if (!PLAIN_ACCOUNTS.contains(account.getSubType())) {
+                    throw new InvalidInputException("'" + account.getName() + "' can't be used here; use the loan or IOU screens instead.");
+                }
+            }
+            User userRef = entityManager.getReference(User.class, TenantContext.getCurrentUser());
+            entry.getLines().clear();
+            entityManager.flush(); // delete the old lines before inserting their replacements
+            request.lines().forEach(l -> entry.getLines().add(buildLine(l, entry, userRef)));
+        }
+        log.info("Updated journal entry '{}' ({})", entry.getDescription(), entryId);
+        return journalEntryRepository.save(entry);
+    }
+
+    /** Why the amount/accounts of this entry can't change, or null if they can. */
+    private String moneyLockedReason(JournalEntry entry) {
+        EntryType type = entry.getEntryType();
+        if (type != EntryType.EXPENSE && type != EntryType.INCOME && type != EntryType.TRANSFER) {
+            return "Only the description and date of this kind of entry can be edited.";
+        }
+        if (entry.getLines().size() != 2
+                || entry.getLines().stream().anyMatch(l -> !PLAIN_ACCOUNTS.contains(l.getAccount().getSubType()))) {
+            return "This entry belongs to a loan, IOU or opening balance; only its description and date can be edited.";
+        }
+        if (journalEntryRepository.existsByReferenceIdAndEntryType(entry.getId(), EntryType.ADJUSTMENT)) {
+            return "This transaction was voided; its amount can't be edited.";
+        }
+        Number links = (Number) entityManager.createNativeQuery("""
+                SELECT (SELECT count(*) FROM loan_installments WHERE journal_entry_id = :id)
+                     + (SELECT count(*) FROM group_expenses WHERE journal_entry_id = :id)
+                """).setParameter("id", entry.getId()).getSingleResult();
+        if (links.longValue() > 0) {
+            return "This entry is part of a loan EMI or a group expense; edit it there.";
+        }
+        return null;
+    }
+
+    /** True when the requested lines are the ones already recorded (so a text-only edit never trips the money rules). */
+    private static boolean sameLines(JournalEntry entry, UpdateTransactionRequest request) {
+        if (entry.getLines().size() != request.lines().size()) return false;
+        return request.lines().stream().allMatch(r -> entry.getLines().stream().anyMatch(l ->
+                l.getAccount().getId().equals(r.accountId()) && l.getSide() == r.side() && l.getAmount().compareTo(r.amount()) == 0));
+    }
+
+    private static boolean isVoidReversal(JournalEntry e) {
+        return e.getEntryType() == EntryType.ADJUSTMENT && e.getDescription().startsWith("VOID — ");
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
