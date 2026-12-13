@@ -34,6 +34,10 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD}
       JWT_ISSUER_URI: ${JWT_ISSUER_URI}
+      # AI assistant: set AI_CHAT_MODEL=openai and OPENAI_API_KEY in walletwizzard/prod to turn it on.
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-none}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.2-sol}
       OAUTH2_CLIENT_ID: ${OAUTH2_CLIENT_ID}
       COGNITO_DOMAIN: ${COGNITO_DOMAIN}
       APP_BASE_URL: ${APP_BASE_URL}

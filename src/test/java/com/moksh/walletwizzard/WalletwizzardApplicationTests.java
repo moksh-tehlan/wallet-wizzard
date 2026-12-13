@@ -44,7 +44,8 @@ class WalletwizzardApplicationTests {
                 List.of(
                         new LineRequest(UUID.randomUUID(), new BigDecimal("100.00"), EntrySide.DEBIT, null),
                         new LineRequest(UUID.randomUUID(), new BigDecimal("90.00"), EntrySide.CREDIT, null) // ≠ 100
-                )
+                ),
+                null
         );
 
         assertThrows(UnbalancedEntryException.class, () -> service.record(unbalancedRequest),
@@ -57,7 +58,8 @@ class WalletwizzardApplicationTests {
 
         var tooFewLines = new RecordTransactionRequest(
                 LocalDate.now(), "Test", EntryType.EXPENSE, null,
-                List.of(new LineRequest(UUID.randomUUID(), new BigDecimal("100.00"), EntrySide.DEBIT, null))
+                List.of(new LineRequest(UUID.randomUUID(), new BigDecimal("100.00"), EntrySide.DEBIT, null)),
+                null
         );
 
         assertThrows(IllegalArgumentException.class, () -> service.record(tooFewLines));
