@@ -17,9 +17,14 @@ public final class AiDtos {
 
     public record ChatTurn(@Pattern(regexp = "user|assistant") String role, @NotBlank @Size(max = 4000) String content) {}
 
-    public record ChatRequest(@NotEmpty @Size(max = 40) List<@Valid ChatTurn> messages) {}
+    /**
+     * summary: what the server folded earlier turns into (null at the start). messages: the turns since then.
+     * The server keeps this short by folding, so a conversation can go on indefinitely.
+     */
+    public record ChatRequest(@Size(max = 12000) String summary, @NotEmpty @Size(max = 60) List<@Valid ChatTurn> messages) {}
 
-    public record ChatReply(String reply) {}
+    /** summarized: how many of the request's oldest messages are now inside summary (0 = none folded). */
+    public record ChatReply(String reply, String summary, int summarized) {}
 
     public record ParseRequest(@NotBlank @Size(max = 500) String text) {}
 
@@ -43,7 +48,10 @@ public final class AiDtos {
     public record CategorizeRequest(@NotEmpty @Size(max = 50) List<@Valid Payee> payees) {}
 
     /** categoryId null = a person or unclear: left for the user to choose. */
-    public record CategoryGuess(String key, String categoryId) {}
+    /** title: what the payment was for, in the user's words where their past labels show it ("Cigarettes"). */
+    public record CategoryGuess(String key, String categoryId, String title) {}
+
+    public record Profile(@Size(max = AiProfileStore.MAX_ABOUT) String about) {}
 
     public record CategoryGuesses(List<CategoryGuess> guesses) {}
 
