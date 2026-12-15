@@ -338,6 +338,44 @@ public class AiService {
             Reply with just the points, one per line, nothing else.
             """;
 
+    // ── Weekly recap ────────────────────────────────────────────────────────
+
+    private final Map<String, Insights> recapCache = new ConcurrentHashMap<>();
+
+    /** The week Monday [weekStart] to Sunday in a few lines plus one tip; a finished week is written once. */
+    public Insights recap(LocalDate weekStart) {
+        UUID user = currentUser();
+        LocalDate monday = weekStart.with(java.time.DayOfWeek.MONDAY);
+        LocalDate sunday = monday.plusDays(6);
+        String key = user + "|" + monday;
+        boolean finished = sunday.isBefore(LocalDate.now());
+        Insights cached = recapCache.get(key);
+        if (cached != null && finished) return cached;
+        String text = run(user, () -> agent.run(
+                RECAP_SYSTEM.formatted(today(), monday, sunday, monday.minusDays(7), monday.minusDays(1)) + aboutBlock(user),
+                List.of(ResponsesAgent.message("user", "Write the recap for the week of " + monday + ".")),
+                tools.forUser(user)));
+        List<String> points = text == null ? List.of() : text.lines()
+                .map(l -> l.replaceFirst("^\\s*([-*•]|\\d+[.)])\\s*", "").trim())
+                .filter(l -> !l.isBlank())
+                .limit(4)
+                .toList();
+        Insights recap = new Insights(monday.toString(), points);
+        if (finished && !points.isEmpty()) recapCache.put(key, recap);
+        return recap;
+    }
+
+    private static final String RECAP_SYSTEM = """
+            Write a short weekly recap of a person's money in India, for a notification on Sunday morning.
+            Today is %s. The week is %s to %s; the week before it was %s to %s.
+            Use the tools to look at the week's spending by category and merchant and compare with the week before;
+            check what's due in the coming week. Never invent a number.
+            Write exactly 4 lines, one sentence each, at most ~18 words, amounts as ₹12,400 (Indian grouping, no paise):
+            1-3: how the week went (total spent vs last week, where it went, anything unusual or coming up).
+            4: start with "Tip:" and give one specific, doable suggestion for next week backed by their numbers.
+            No greetings. Reply with just the 4 lines.
+            """;
+
     // ── Plumbing ────────────────────────────────────────────────────────────
 
     private ChatClient client() {
