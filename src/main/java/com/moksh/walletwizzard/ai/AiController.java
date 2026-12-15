@@ -44,6 +44,11 @@ public class AiController {
         return ai.recap(week);
     }
 
+    @PostMapping("/nudge")
+    public AiDtos.Nudge nudge(@Valid @RequestBody AiDtos.NudgeRequest request) {
+        return ai.nudge(request);
+    }
+
     @GetMapping("/profile")
     public Profile profile() {
         return ai.profile();
