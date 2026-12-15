@@ -97,6 +97,11 @@ server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful  # wait for in-flight requests on SIGTERM
   forward-headers-strategy: framework  # trust X-Forwarded-Proto from nginx so OAuth metadata URLs use https://
+  # JSON shrinks ~85% gzipped (a page of 50 transactions: ~56 KB raw). Only JSON: event streams must stay unbuffered.
+  compression:
+    enabled: true
+    mime-types: application/json
+    min-response-size: 1KB
 
 management:
   endpoints:

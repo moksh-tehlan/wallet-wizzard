@@ -67,6 +67,15 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
             Pageable pageable
     );
 
+    /** These entries with their lines (no paging here: the page of ids is chosen in SQL first). */
+    @Query("""
+            SELECT DISTINCT je FROM JournalEntry je
+            LEFT JOIN FETCH je.lines l
+            LEFT JOIN FETCH l.account
+            WHERE je.id IN :ids
+            """)
+    List<JournalEntry> findAllWithLinesByIdIn(@Param("ids") java.util.Collection<UUID> ids);
+
     /** Single entry with its lines — used for detail view. */
     @Query("""
             SELECT je FROM JournalEntry je
