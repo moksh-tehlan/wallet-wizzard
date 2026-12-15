@@ -1,5 +1,7 @@
 package com.moksh.walletwizzard.ai;
 
+import java.time.LocalDate;
+
 import com.moksh.walletwizzard.ai.AiDtos.AiStatus;
 import com.moksh.walletwizzard.ai.AiDtos.CategorizeRequest;
 import com.moksh.walletwizzard.ai.AiDtos.CategoryGuess;
@@ -35,6 +37,16 @@ public class AiController {
     @GetMapping("/status")
     public AiStatus status() {
         return new AiStatus(ai.enabled(), ai.model());
+    }
+
+    @GetMapping("/recap")
+    public Insights recap(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate week) {
+        return ai.recap(week);
+    }
+
+    @PostMapping("/nudge")
+    public AiDtos.Nudge nudge(@Valid @RequestBody AiDtos.NudgeRequest request) {
+        return ai.nudge(request);
     }
 
     @GetMapping("/profile")

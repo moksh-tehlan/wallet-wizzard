@@ -1,5 +1,9 @@
 package com.moksh.walletwizzard.ai;
 
+import java.time.LocalDate;
+
+import jakarta.validation.constraints.NotNull;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -50,6 +54,11 @@ public final class AiDtos {
     /** categoryId null = a person or unclear: left for the user to choose. */
     /** title: what the payment was for, in the user's words where their past labels show it ("Cigarettes"). */
     public record CategoryGuess(String key, String categoryId, String title) {}
+
+    /** A reminder to someone who owes the user: [since] is when the oldest amount was lent (optional). */
+    public record NudgeRequest(@NotBlank @Size(max = 80) String name, @NotNull BigDecimal amount, LocalDate since, @Size(max = 200) String note) {}
+
+    public record Nudge(String message) {}
 
     public record Profile(@Size(max = AiProfileStore.MAX_ABOUT) String about) {}
 

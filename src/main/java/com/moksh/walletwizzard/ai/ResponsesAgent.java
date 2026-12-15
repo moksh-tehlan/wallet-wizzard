@@ -38,6 +38,8 @@ import java.util.stream.Collectors;
 public class ResponsesAgent {
 
     static final int MAX_ROUNDS = 8;
+    /** A whole answer, tool calls included, must finish within this; a stalled model can't hang a request. */
+    static final Duration DEADLINE = Duration.ofSeconds(120);
 
     private final String apiKey;
     private final String model;
@@ -66,8 +68,10 @@ public class ResponsesAgent {
         Map<String, ToolCallback> byName = tools.stream().collect(Collectors.toMap(t -> t.getToolDefinition().name(), Function.identity()));
         List<FunctionTool> functions = tools.stream().map(this::function).toList();
 
+        long deadline = System.nanoTime() + DEADLINE.toNanos();
         Response response = client().responses().create(params(instructions, input, functions, null));
         for (int round = 0; round < MAX_ROUNDS; round++) {
+            if (System.nanoTime() > deadline) throw new IllegalStateException("The assistant took too long to answer.");
             List<ResponseFunctionToolCall> calls = response.output().stream()
                     .map(ResponseOutputItem::functionCall).flatMap(Optional::stream).toList();
             if (calls.isEmpty()) return text(response);
@@ -133,7 +137,7 @@ public class ResponsesAgent {
                 if (client == null) {
                     client = OpenAiSetup.setupSyncClient(
                             null, apiKey, null, null, null, null, false, false, model,
-                            Duration.ofSeconds(90), 2, null, Map.of(),
+                            Duration.ofSeconds(60), 1, null, Map.of(),
                             observations.getIfAvailable(() -> ObservationRegistry.NOOP), meters.getIfAvailable(), List.of());
                 }
                 c = client;
