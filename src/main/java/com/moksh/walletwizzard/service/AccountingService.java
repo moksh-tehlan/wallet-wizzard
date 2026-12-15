@@ -40,6 +40,7 @@ import java.util.UUID;
 public class AccountingService {
 
     private final JournalEntryRepository journalEntryRepository;
+    private final TransactionSearchService transactionSearch;
     private final EntityManager entityManager;
 
     @Transactional
@@ -83,16 +84,10 @@ public class AccountingService {
     private static final LocalDate MAX_DATE = LocalDate.of(9999, 12, 31);
 
     public List<JournalEntry> getTransactions(TransactionFilter filter) {
-        var pageable = PageRequest.of(filter.offset() / filter.limit(), filter.limit());
-        LocalDate from = filter.from() != null ? filter.from() : MIN_DATE;
-        LocalDate to = filter.to() != null ? filter.to() : MAX_DATE;
-        if (filter.accountId() != null) {
-            return journalEntryRepository.findByAccountWithLines(filter.accountId(), from, to, pageable);
-        }
-        if (filter.entryType() != null) {
-            return journalEntryRepository.findByFiltersAndTypeWithLines(from, to, filter.entryType(), pageable);
-        }
-        return journalEntryRepository.findByFiltersWithLines(from, to, pageable);
+        // Paged in the database (the old fetch-join queries paged in memory: every matching entry was loaded).
+        return transactionSearch.list(new TransactionSearchService.Search(
+                null, null, filter.entryType(), filter.accountId(), null, filter.from(), filter.to(), null, null,
+                false, null, filter.offset(), filter.limit()));
     }
 
     public List<JournalEntry> getByReference(UUID referenceId) {
