@@ -33,4 +33,10 @@ public class CardController {
                                         @RequestParam(required = false) Integer dueDay) {
         return cardService.updateCardDetails(id, creditLimit, statementDay, dueDay);
     }
+
+    /** This card uses [cardId]'s credit limit (an add-on card); omit cardId to give it its own limit again. */
+    @PatchMapping("/api/accounts/{id}/shares-limit-with")
+    public CardSummaryDto shareLimit(@PathVariable UUID id, @RequestParam(required = false) UUID cardId) {
+        return cardService.shareLimit(id, cardId);
+    }
 }

@@ -63,6 +63,10 @@ public class Account extends Auditable {
     @Column(name = "credit_limit", precision = 18, scale = 2)
     private BigDecimal creditLimit;
 
+    /** This card uses another card's limit (an add-on, e.g. UPI RuPay on HDFC Millennia): that card's id. */
+    @Column(name = "limit_shared_with")
+    private UUID limitSharedWith;
+
     @Column(name = "statement_day")
     private Integer statementDay;
 
