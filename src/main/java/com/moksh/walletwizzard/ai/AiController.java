@@ -49,6 +49,12 @@ public class AiController {
         return ai.nudge(request);
     }
 
+    /** Turns a note typed on a bank-SMS notification into the entry to record (the app records it). */
+    @PostMapping("/resolve")
+    public AiDtos.Resolution resolve(@Valid @RequestBody AiDtos.ResolveRequest request) {
+        return ai.resolve(request);
+    }
+
     @GetMapping("/profile")
     public Profile profile() {
         return ai.profile();

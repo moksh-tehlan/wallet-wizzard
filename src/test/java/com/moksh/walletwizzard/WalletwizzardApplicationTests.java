@@ -34,7 +34,7 @@ class WalletwizzardApplicationTests {
         // We test the validation logic directly without a Spring context or DB.
         // AccountingService's validate() is private, so we exercise it via record().
         // The service will throw before touching any repository.
-        var service = new AccountingService(null, null);
+        var service = new AccountingService(null, null, null);
 
         var unbalancedRequest = new RecordTransactionRequest(
                 LocalDate.now(),
@@ -54,7 +54,7 @@ class WalletwizzardApplicationTests {
 
     @Test
     void entryWithFewerThanTwoLinesIsRejected() {
-        var service = new AccountingService(null, null);
+        var service = new AccountingService(null, null, null);
 
         var tooFewLines = new RecordTransactionRequest(
                 LocalDate.now(), "Test", EntryType.EXPENSE, null,

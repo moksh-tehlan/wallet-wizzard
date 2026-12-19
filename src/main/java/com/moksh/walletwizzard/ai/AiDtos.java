@@ -1,5 +1,7 @@
 package com.moksh.walletwizzard.ai;
 
+import java.util.UUID;
+
 import java.time.LocalDate;
 
 import jakarta.validation.constraints.NotNull;
@@ -59,6 +61,27 @@ public final class AiDtos {
     public record NudgeRequest(@NotBlank @Size(max = 80) String name, @NotNull BigDecimal amount, LocalDate since, @Size(max = 200) String note) {}
 
     public record Nudge(String message) {}
+
+    /**
+     * A bank transaction plus what the user typed about it ("cigarette from panwari", "paid back himanshu").
+     * Amount, direction, account and date come from the bank SMS and are never changed.
+     */
+    public record ResolveRequest(
+            @NotBlank @Size(max = 300) String text,
+            @NotNull BigDecimal amount,
+            @NotNull @jakarta.validation.constraints.Pattern(regexp = "DEBIT|CREDIT") String direction,
+            UUID accountId,
+            @Size(max = 120) String payee) {}
+
+    /**
+     * What to record. action: EXPENSE | INCOME | TRANSFER | SETTLE_IOU | NEW_IOU | UNKNOWN.
+     * TRANSFER: otherAccountId is where the money went (DEBIT) or came from (CREDIT).
+     * SETTLE_IOU: debtId. NEW_IOU: personId, or personName for someone new. UNKNOWN: reason.
+     */
+    public record Resolution(String action, String title, String categoryId, String otherAccountId,
+                             String debtId, String personId, String personName, String reason) {
+        static Resolution unknown(String reason) { return new Resolution("UNKNOWN", null, null, null, null, null, null, reason); }
+    }
 
     public record Profile(@Size(max = AiProfileStore.MAX_ABOUT) String about) {}
 
