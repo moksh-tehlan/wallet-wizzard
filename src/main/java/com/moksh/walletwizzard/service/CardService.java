@@ -34,6 +34,20 @@ public class CardService {
                 .toList();
     }
 
+    /** [id] uses [holderId]'s credit limit from now on (null: its own limit again). */
+    @Transactional
+    public CardSummaryDto shareLimit(UUID id, UUID holderId) {
+        Account card = requireCard(id);
+        if (holderId != null) {
+            Account holder = requireCard(holderId);
+            if (holder.getId().equals(card.getId())) throw new InvalidInputException("A card can't share its own limit.");
+            if (holder.getLimitSharedWith() != null) throw new InvalidInputException("'" + holder.getName() + "' already uses another card's limit.");
+            card.setCreditLimit(null);
+        }
+        card.setLimitSharedWith(holderId);
+        return summarize(card);
+    }
+
     public CardSummaryDto getCard(UUID id) {
         return summarize(requireCard(id));
     }
@@ -76,20 +90,30 @@ public class CardService {
         BigDecimal bill;
         BigDecimal unbilled;
         if (lastStatement != null) {
-            BigDecimal statementBalance = accountService.getBalanceAsOf(card.getId(), lastStatement).max(BigDecimal.ZERO);
+            // Bill = owed now minus spends since the statement. (Not "balance on the statement date minus payments":
+            // an entry dated before the statement but voided after it would stay in that balance.)
             BigDecimal[] since = spendsAndPaymentsAfter(card.getId(), lastStatement);
-            bill = statementBalance.subtract(since[1]).max(BigDecimal.ZERO);
             unbilled = since[0];
+            bill = outstanding.subtract(unbilled).max(BigDecimal.ZERO);
         } else {
             // No billing cycle set: treat everything owed as the bill.
             bill = outstanding.max(BigDecimal.ZERO);
             unbilled = BigDecimal.ZERO;
         }
 
-        BigDecimal limit = card.getCreditLimit();
-        BigDecimal available = limit != null ? limit.subtract(outstanding.max(BigDecimal.ZERO)) : null;
+        // A shared limit (card + add-on): one limit, used by what's owed on all the cards on it.
+        UUID holderId = card.getLimitSharedWith() != null ? card.getLimitSharedWith() : card.getId();
+        List<Account> pool = accountService.listAccounts(AccountType.LIABILITY).stream()
+                .filter(a -> a.getSubType() == AccountSubType.CREDIT_CARD && a.isActive()
+                        && (a.getId().equals(holderId) || holderId.equals(a.getLimitSharedWith())))
+                .toList();
+        BigDecimal limit = pool.stream().filter(a -> a.getId().equals(holderId)).findFirst().map(Account::getCreditLimit).orElse(card.getCreditLimit());
+        BigDecimal used = pool.size() > 1
+                ? pool.stream().map(a -> accountService.getBalance(a.getId()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO, BigDecimal::add)
+                : outstanding.max(BigDecimal.ZERO);
+        BigDecimal available = limit != null ? limit.subtract(used) : null;
         Double utilization = (limit != null && limit.signum() > 0)
-                ? outstanding.max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(100)).divide(limit, 1, RoundingMode.HALF_UP).doubleValue()
+                ? used.multiply(BigDecimal.valueOf(100)).divide(limit, 1, RoundingMode.HALF_UP).doubleValue()
                 : null;
         boolean overdue = dueDate != null && today.isAfter(dueDate) && bill.signum() > 0;
 
