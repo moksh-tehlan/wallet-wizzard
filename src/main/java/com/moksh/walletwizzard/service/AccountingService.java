@@ -48,7 +48,7 @@ public class AccountingService {
         validateBalance(request.lines());
 
         if (request.referenceId() != null
-                && journalEntryRepository.existsByReferenceIdAndEntryType(request.referenceId(), request.entryType())) {
+                && journalEntryRepository.existsLiveByReferenceIdAndEntryType(request.referenceId(), request.entryType())) {
             throw new DuplicateReferenceException(request.referenceId());
         }
 

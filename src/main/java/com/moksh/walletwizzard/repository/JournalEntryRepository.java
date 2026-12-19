@@ -95,6 +95,16 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
             """)
     List<JournalEntry> findByReferenceIdWithLines(@Param("referenceId") UUID referenceId);
 
+    /** Like existsByReferenceIdAndEntryType, but a voided entry doesn't count (it can be recorded again after an undo). */
+    @Query("""
+            SELECT count(je) > 0 FROM JournalEntry je
+            WHERE je.referenceId = :referenceId AND je.entryType = :entryType
+              AND NOT EXISTS (SELECT 1 FROM JournalEntry v WHERE v.referenceId = je.id
+                              AND v.entryType = com.moksh.walletwizzard.enums.EntryType.ADJUSTMENT AND v.description LIKE 'VOID — %')
+            """)
+    boolean existsLiveByReferenceIdAndEntryType(@Param("referenceId") UUID referenceId,
+                                                @Param("entryType") com.moksh.walletwizzard.enums.EntryType entryType);
+
     boolean existsByReferenceIdAndEntryType(@Param("referenceId") UUID referenceId,
                                             @Param("entryType") com.moksh.walletwizzard.enums.EntryType entryType);
 }
