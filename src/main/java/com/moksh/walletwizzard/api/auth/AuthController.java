@@ -40,8 +40,8 @@ public class AuthController {
         UUID userId = TenantContext.getCurrentUser();
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        return ResponseEntity.ok(new MeResponse(user.getId(), user.getEmail(), user.getName()));
+        return ResponseEntity.ok(new MeResponse(user.getId(), user.getEmail(), user.getName(), user.isEmailVerified()));
     }
 
-    public record MeResponse(UUID userId, String email, String name) {}
+    public record MeResponse(UUID userId, String email, String name, boolean emailVerified) {}
 }

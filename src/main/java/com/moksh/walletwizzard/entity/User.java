@@ -36,6 +36,16 @@ public class User extends Auditable {
     @Column(name = "password_hash")
     private String passwordHash;
 
+    /** Proved they own the email (entered the code we sent). */
+    @Column(name = "email_verified", nullable = false)
+    @Builder.Default
+    private boolean emailVerified = false;
+
+    /** Bumped to sign out every device: refresh tokens carry it and stop working when it changes. */
+    @Column(name = "session_version", nullable = false)
+    @Builder.Default
+    private int sessionVersion = 0;
+
     @Version
     private Long version;
 }
