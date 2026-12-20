@@ -41,7 +41,9 @@ public class AiChatStream {
             Sender send = new Sender(emitter);
             try {
                 ChatReply reply = ai.chat(user, request.summary(), request.messages(), new ResponsesAgent.Listener() {
-                    @Override public void onTool(String toolName) { send.event("status", Map.of("label", label(toolName))); }
+                    @Override public void onTool(String toolName) {
+                        if (!"more_tools".equals(toolName)) send.event("status", Map.of("label", label(toolName))); // loading tools isn't news
+                    }
                     @Override public void onText(String delta) { send.event("delta", Map.of("text", delta)); }
                 });
                 send.event("done", reply);
@@ -71,6 +73,7 @@ public class AiChatStream {
         if (t.contains("invest")) return "Looking at your investments…";
         if (t.contains("group") || t.contains("split")) return "Checking your split groups…";
         if (t.contains("transaction") || t.contains("spend") || t.contains("expense") || t.contains("categor")) return "Going through your transactions…";
+        if (t.contains("trend") || t.contains("history") || t.contains("average") || t.contains("projection") || t.contains("health")) return "Looking at your trends…";
         if (t.contains("report") || t.contains("cash") || t.contains("net") || t.contains("summary")) return "Adding up the numbers…";
         return "Looking at your accounts…";
     }
