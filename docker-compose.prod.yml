@@ -42,6 +42,10 @@ services:
       COGNITO_DOMAIN: ${COGNITO_DOMAIN}
       APP_BASE_URL: ${APP_BASE_URL}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      # App update gate (Android version codes); see AppVersionController.
+      APP_MIN_VERSION: ${APP_MIN_VERSION:-1}
+      APP_LATEST_VERSION: ${APP_LATEST_VERSION:-0}
+      APP_UPDATE_MESSAGE: ${APP_UPDATE_MESSAGE:-}
       # Account emails (verification / reset codes) via Amazon SES SMTP. Unset MAIL_HOST = codes are only logged.
       MAIL_HOST: ${MAIL_HOST:-}
       MAIL_PORT: ${MAIL_PORT:-587}
