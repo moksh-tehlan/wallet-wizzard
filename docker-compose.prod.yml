@@ -42,6 +42,7 @@ services:
       COGNITO_DOMAIN: ${COGNITO_DOMAIN}
       APP_BASE_URL: ${APP_BASE_URL}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
       # App update gate (Android version codes); see AppVersionController.
       APP_MIN_VERSION: ${APP_MIN_VERSION:-1}
       APP_LATEST_VERSION: ${APP_LATEST_VERSION:-0}

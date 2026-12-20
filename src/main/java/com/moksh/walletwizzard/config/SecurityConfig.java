@@ -25,6 +25,7 @@ public class SecurityConfig {
     private static final IpAddressMatcher LOCALHOST_V6 = new IpAddressMatcher("::1");
 
     private final TenantFilter tenantFilter;
+    private final RateLimitFilter rateLimitFilter;
     private final JwtConfig jwtConfig;
 
     /** Android REST API — validated with our own HS256 JWT. */
@@ -39,11 +40,12 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // A streamed answer (the assistant) finishes on an async dispatch of a request already authorized.
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC).permitAll()
-                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/app/version").permitAll()
+                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/app/version", "/api/admin/**").permitAll() // admin: own key check
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 ->
                         oauth2.jwt(jwt -> jwt.decoder(jwtConfig.apiJwtDecoder())))
-                .addFilterAfter(tenantFilter, BearerTokenAuthenticationFilter.class);
+                .addFilterAfter(rateLimitFilter, BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(tenantFilter, RateLimitFilter.class);
         return http.build();
     }
 
@@ -85,6 +87,13 @@ public class SecurityConfig {
      * Prevents Spring Boot from auto-registering TenantFilter as a plain Servlet filter.
      * It is managed explicitly by the Security filter chain instead.
      */
+    @Bean
+    public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter f) {
+        var registration = new FilterRegistrationBean<>(f);
+        registration.setEnabled(false); // runs inside the API security chain only
+        return registration;
+    }
+
     @Bean
     public FilterRegistrationBean<TenantFilter> tenantFilterRegistration(TenantFilter tenantFilter) {
         var registration = new FilterRegistrationBean<>(tenantFilter);

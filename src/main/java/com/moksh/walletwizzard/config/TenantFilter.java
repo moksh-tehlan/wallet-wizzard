@@ -41,7 +41,11 @@ public class TenantFilter extends OncePerRequestFilter {
                 Jwt jwt = jwtAuth.getToken();
                 UUID userId = UUID.fromString(jwt.getSubject());
                 TenantContext.setCurrentUser(userId);
-                userService.findOrCreate(new UserRegistrationRequest(userId, extractEmail(jwt), extractName(jwt)));
+                var user = userService.findOrCreate(new UserRegistrationRequest(userId, extractEmail(jwt), extractName(jwt)));
+                if (user.isBlocked()) { // checked on every request, so a block bites straight away
+                    writeBlocked(response, com.moksh.walletwizzard.account.AccountBlockedException.message(user.getBlockedUntil(), user.getBlockedReason()));
+                    return;
+                }
             }
 
             filterChain.doFilter(request, response);
@@ -49,6 +53,22 @@ public class TenantFilter extends OncePerRequestFilter {
             TenantContext.clear();
         }
     }
+
+    private void writeBlocked(HttpServletResponse response, String message) throws IOException {
+        var body = new java.util.LinkedHashMap<String, Object>();
+        body.put("type", "about:blank");
+        body.put("title", "Forbidden");
+        body.put("status", 403);
+        body.put("detail", message);
+        body.put("blocked", true);
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setHeader(com.moksh.walletwizzard.account.AccountBlockedException.HEADER, "true");
+        response.setContentType("application/problem+json");
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write(JSON.writeValueAsString(body));
+    }
+
+    private static final tools.jackson.databind.ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
 
     private String extractEmail(Jwt jwt) {
         // ID tokens have 'email'; Cognito access tokens carry it as 'username'
