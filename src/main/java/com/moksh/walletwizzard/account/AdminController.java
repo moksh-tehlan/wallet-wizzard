@@ -89,7 +89,7 @@ public class AdminController {
             m.put("blockedUntil", blocked ? (until.toInstant().equals(INDEFINITE) ? "until lifted" : until.toInstant().toString()) : null);
             m.put("reason", blocked ? rs.getString("blocked_reason") : null);
             return m;
-        });
+        }, email);
     }
 
     private void authorize(String given) {
