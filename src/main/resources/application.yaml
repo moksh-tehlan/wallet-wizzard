@@ -149,6 +149,11 @@ logging:
     com.moksh.walletwizzard: INFO
 
 app:
+  # Android version codes: below minimum the app asks to update before it can be used; below latest it offers it once.
+  release:
+    minimum: ${APP_MIN_VERSION:1}
+    latest: ${APP_LATEST_VERSION:0}
+    message: ${APP_UPDATE_MESSAGE:}
   ai:
     # Which model does which job (prices per 1M tokens in/out, Dec 2026): gpt-6.2-sol $2/$10 (Pro chat; default
     # for anything unset), gpt-6-luna $0.10/$0.50. Luna matched Sol side by side on add-by-typing (8/8) and SMS
