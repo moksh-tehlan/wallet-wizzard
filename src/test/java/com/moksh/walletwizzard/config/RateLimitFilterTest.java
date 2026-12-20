@@ -67,4 +67,14 @@ class RateLimitFilterTest {
     void versionCheckIsNeverLimited() throws Exception {
         for (int i = 0; i < 400; i++) assertThat(call("GET", "/api/app/version", "203.0.113.9")).isEqualTo(200);
     }
+
+    @Test
+    void adminClearLetsACooledOffAddressBackIn() throws Exception {
+        for (int i = 0; i < 30 + RateLimitFilter.STRIKES; i++) call("POST", "/api/auth/login", "203.0.113.10");
+        assertThat(filter.coolOffs()).containsKey("ip:203.0.113.10");
+        assertThat(call("POST", "/api/auth/login", "203.0.113.10")).isEqualTo(429);
+        filter.clear(null, "203.0.113.10");
+        assertThat(filter.coolOffs()).isEmpty();
+        assertThat(call("POST", "/api/auth/login", "203.0.113.10")).isEqualTo(200);
+    }
 }

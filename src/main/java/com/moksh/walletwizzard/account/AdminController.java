@@ -33,7 +33,7 @@ import java.util.UUID;
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/admin/users")
+@RequestMapping("/api/admin")
 public class AdminController {
 
     /** "Until lifted": a pause with no end date. */
@@ -41,17 +41,41 @@ public class AdminController {
 
     public record BlockRequest(@NotBlank @Email String email, @Positive Long minutes, @Size(max = 200) String reason) {}
     public record EmailRequest(@NotBlank @Email String email) {}
+    /** Clear rate limits for an account (by email), an IP address, or both. */
+    public record ClearLimitsRequest(@Email String email, @Size(max = 64) String ip) {}
 
     private final JdbcTemplate jdbc;
     private final byte[] key;
+    private final com.moksh.walletwizzard.config.RateLimitFilter limits;
 
-    public AdminController(JdbcTemplate jdbc, @Value("${app.admin.key:}") String key) {
+    public AdminController(JdbcTemplate jdbc, @Value("${app.admin.key:}") String key, com.moksh.walletwizzard.config.RateLimitFilter limits) {
         this.jdbc = jdbc;
         this.key = key.getBytes(StandardCharsets.UTF_8);
+        this.limits = limits;
+    }
+
+    /** Lets a user and/or IP straight back in after "Too many requests" (counts and any 1-hour cool-off). */
+    @PostMapping("/rate-limits/clear")
+    public Map<String, Object> clearLimits(@RequestHeader(value = "X-Admin-Key", required = false) String given, @Valid @RequestBody ClearLimitsRequest r) {
+        authorize(given);
+        if ((r.email() == null || r.email().isBlank()) && (r.ip() == null || r.ip().isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Give an email, an IP, or both.");
+        }
+        String userId = r.email() == null || r.email().isBlank() ? null : String.valueOf(status(r.email()).get("id"));
+        return limits.clear(userId, r.ip());
+    }
+
+    /** Who is cooled off right now (user ids and IPs) and until when. */
+    @GetMapping("/rate-limits")
+    public Map<String, Object> coolOffs(@RequestHeader(value = "X-Admin-Key", required = false) String given) {
+        authorize(given);
+        var out = new java.util.LinkedHashMap<String, Object>();
+        limits.coolOffs().forEach((who, until) -> out.put(who, Instant.ofEpochMilli(until).toString()));
+        return Map.of("coolingOff", out);
     }
 
     /** Pauses the account; [minutes] null = until lifted. Takes effect on its next request. */
-    @PostMapping("/block")
+    @PostMapping("/users/block")
     public Map<String, Object> block(@RequestHeader(value = "X-Admin-Key", required = false) String given, @Valid @RequestBody BlockRequest r) {
         authorize(given);
         Instant until = r.minutes() == null ? INDEFINITE : Instant.now().plus(Duration.ofMinutes(r.minutes()));
@@ -61,7 +85,7 @@ public class AdminController {
         return status(r.email());
     }
 
-    @PostMapping("/unblock")
+    @PostMapping("/users/unblock")
     public Map<String, Object> unblock(@RequestHeader(value = "X-Admin-Key", required = false) String given, @Valid @RequestBody EmailRequest r) {
         authorize(given);
         UUID id = jdbc.queryForObject("SELECT admin_set_block(?, NULL, NULL)", UUID.class, r.email());
@@ -70,7 +94,7 @@ public class AdminController {
         return status(r.email());
     }
 
-    @GetMapping("/status")
+    @GetMapping("/users/status")
     public Map<String, Object> status(@RequestHeader(value = "X-Admin-Key", required = false) String given, @RequestParam String email) {
         authorize(given);
         return status(email);
