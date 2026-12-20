@@ -149,6 +149,9 @@ logging:
     com.moksh.walletwizzard: INFO
 
 app:
+  # Owner-only admin endpoints (/api/admin/**) need this key in X-Admin-Key; unset = they don't exist.
+  admin:
+    key: ${ADMIN_API_KEY:}
   # Android version codes: below minimum the app asks to update before it can be used; below latest it offers it once.
   release:
     minimum: ${APP_MIN_VERSION:1}
@@ -175,4 +178,4 @@ app:
   jwt:
     # No fallback: a missing JWT_SECRET must stop startup, never sign tokens with a known key.
     secret: ${JWT_SECRET}
-    expiration: ${JWT_EXPIRATION:86400}
+    expiration: ${JWT_EXPIRATION:3600}   # 1 hour: the app renews it with the refresh token, and blocks/sign-out-everywhere bite within the hour

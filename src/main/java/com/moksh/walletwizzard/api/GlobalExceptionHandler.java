@@ -25,6 +25,14 @@ public class GlobalExceptionHandler {
     }
 
     /** A Pro feature on the Free plan: 402, with which feature, so the app can show its upgrade screen. */
+    @ExceptionHandler(com.moksh.walletwizzard.account.AccountBlockedException.class)
+    public org.springframework.http.ResponseEntity<ProblemDetail> handleBlocked(com.moksh.walletwizzard.account.AccountBlockedException ex) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());
+        p.setProperty("blocked", true);
+        return org.springframework.http.ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .header(com.moksh.walletwizzard.account.AccountBlockedException.HEADER, "true").body(p);
+    }
+
     @ExceptionHandler(com.moksh.walletwizzard.plan.ProRequiredException.class)
     public ProblemDetail handleProRequired(com.moksh.walletwizzard.plan.ProRequiredException ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.PAYMENT_REQUIRED, ex.getMessage());

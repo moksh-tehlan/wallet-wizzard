@@ -37,7 +37,7 @@ public class UserService {
     private final com.moksh.walletwizzard.account.LoginThrottle throttle;
     private final com.moksh.walletwizzard.plan.Plans plans;
 
-    @Value("${app.jwt.expiration:86400}")
+    @Value("${app.jwt.expiration:3600}")
     private long jwtExpiration;
 
     // Refresh tokens last 30 days
@@ -101,6 +101,7 @@ public class UserService {
             throw new com.moksh.walletwizzard.exception.AuthenticationException("Invalid email or password.");
         }
         throttle.succeeded(email);
+        if (user.isBlocked()) throw new com.moksh.walletwizzard.account.AccountBlockedException(user);
         return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());
     }
 
@@ -125,6 +126,7 @@ public class UserService {
         if (sv != null && ((Number) sv).intValue() != user.getSessionVersion()) {
             throw new com.moksh.walletwizzard.exception.AuthenticationException("You were signed out. Please sign in again.");
         }
+        if (user.isBlocked()) throw new com.moksh.walletwizzard.account.AccountBlockedException(user);
         return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());
     }
 

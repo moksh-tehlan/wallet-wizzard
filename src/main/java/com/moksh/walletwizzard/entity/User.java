@@ -42,6 +42,17 @@ public class User extends Auditable {
     private boolean emailVerified = false;
 
     /** Bumped to sign out every device: refresh tokens carry it and stop working when it changes. */
+    /** Paused until this moment (null = not blocked); see AccountBlockedException. */
+    @Column(name = "blocked_until")
+    private java.time.Instant blockedUntil;
+
+    @Column(name = "blocked_reason")
+    private String blockedReason;
+
+    public boolean isBlocked() {
+        return blockedUntil != null && blockedUntil.isAfter(java.time.Instant.now());
+    }
+
     @Column(name = "session_version", nullable = false)
     @Builder.Default
     private int sessionVersion = 0;
