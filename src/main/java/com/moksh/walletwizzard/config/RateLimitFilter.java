@@ -100,6 +100,34 @@ public class RateLimitFilter extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
+    /**
+     * Admin: forgets every count, strike and cool-off for a user id and/or an IP, so they're let straight back in.
+     * Returns what was cleared (rule windows and cool-offs), for the admin's answer.
+     */
+    public Map<String, Object> clear(String userId, String ip) {
+        java.util.List<String> who = new java.util.ArrayList<>();
+        if (userId != null) who.add("u:" + userId);
+        if (ip != null && !ip.isBlank()) who.add("ip:" + ip.trim());
+        int windowsCleared = 0, coolOffsCleared = 0;
+        for (String w : who) {
+            int before = windows.size();
+            windows.keySet().removeIf(k -> k.endsWith("|" + w));
+            windowsCleared += before - windows.size();
+            strikes.remove(w);
+            if (cooledUntil.remove(w) != null) coolOffsCleared++;
+        }
+        if (!who.isEmpty()) log.warn("ADMIN cleared rate limits for {}", who);
+        return Map.of("cleared", who, "counters", windowsCleared, "coolOffs", coolOffsCleared);
+    }
+
+    /** Admin: who is cooled off right now, and until when (epoch millis). */
+    public Map<String, Long> coolOffs() {
+        long now = System.currentTimeMillis();
+        var out = new java.util.TreeMap<String, Long>();
+        cooledUntil.forEach((k, v) -> { if (v > now) out.put(k, v); });
+        return out;
+    }
+
     /** Repeated hits within the strike window earn a cool-off for that user/IP. */
     private void strike(String who, long now) {
         Deque<Long> d = strikes.computeIfAbsent(who, k -> new ArrayDeque<>());

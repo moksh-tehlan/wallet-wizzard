@@ -33,10 +33,10 @@ class AccountBlockTest {
 
     @Test
     void adminNeedsTheKey() {
-        var noKey = new AdminController(mock(JdbcTemplate.class), "");
+        var noKey = new AdminController(mock(JdbcTemplate.class), "", new com.moksh.walletwizzard.config.RateLimitFilter());
         assertThatThrownBy(() -> noKey.status("anything", "a@b.c")).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode().value()).isEqualTo(404));
-        var withKey = new AdminController(mock(JdbcTemplate.class), "s3cret");
+        var withKey = new AdminController(mock(JdbcTemplate.class), "s3cret", new com.moksh.walletwizzard.config.RateLimitFilter());
         assertThatThrownBy(() -> withKey.status("wrong", "a@b.c")).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode().value()).isEqualTo(403));
     }
