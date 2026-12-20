@@ -113,8 +113,10 @@ public class AccountingService {
                         l.getMemo() != null ? "Void: " + l.getMemo() : null))
                 .toList();
         log.info("Voiding journal entry '{}' ({})", original.getDescription(), entryId);
+        // Dated like the original, so a void corrects that day's month instead of landing in this month's
+        // reports (voiding August income must not make December's income negative).
         return record(new RecordTransactionRequest(
-                LocalDate.now(),
+                original.getDate(),
                 "VOID — " + original.getDescription(),
                 EntryType.ADJUSTMENT,
                 entryId,
