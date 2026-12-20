@@ -44,9 +44,11 @@ public class Goals {
             rs.getBigDecimal("saved"), rs.getObject("target_date", LocalDate.class), rs.getString("status"));
 
     private final JdbcTemplate jdbc;
+    private final com.moksh.walletwizzard.plan.Plans plans;
 
-    public Goals(JdbcTemplate jdbc) {
+    public Goals(JdbcTemplate jdbc, com.moksh.walletwizzard.plan.Plans plans) {
         this.jdbc = jdbc;
+        this.plans = plans;
     }
 
     @GetMapping
@@ -57,6 +59,7 @@ public class Goals {
 
     @PostMapping
     public ResponseEntity<Goal> create(@Valid @RequestBody GoalRequest r) {
+        plans.checkGoalLimit();
         Goal g = jdbc.queryForObject("""
                 INSERT INTO goals (user_id, name, icon, target, target_date) VALUES (?, ?, ?, ?, ?) RETURNING *
                 """, ROW, user(), r.name().strip(), icon(r.icon()), r.target(), r.targetDate());

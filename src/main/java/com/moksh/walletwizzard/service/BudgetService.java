@@ -28,6 +28,7 @@ public class BudgetService {
     private final BudgetRepository budgetRepository;
     private final AccountService accountService;
     private final EntityManager entityManager;
+    private final com.moksh.walletwizzard.plan.Plans plans;
 
     @Transactional
     public Budget setBudget(UUID accountId, BigDecimal amount) {
@@ -39,6 +40,7 @@ public class BudgetService {
                     return budgetRepository.save(existing);
                 })
                 .orElseGet(() -> {
+                    plans.checkBudgetLimit();
                     User userRef = entityManager.getReference(User.class, TenantContext.getCurrentUser());
                     Account accountRef = entityManager.getReference(Account.class, accountId);
                     Budget budget = Budget.builder()
