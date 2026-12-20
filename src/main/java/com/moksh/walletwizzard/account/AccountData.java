@@ -22,7 +22,7 @@ public class AccountData {
      */
     static final List<String> TABLES = List.of(
             "group_expense_splits", "group_expenses", "group_members", "expense_groups",
-            "account_participants", "budgets", "goals", "ai_profiles", "net_worth_snapshots", "auth_codes",
+            "account_participants", "budgets", "goals", "ai_profiles", "net_worth_snapshots", "auth_codes", "play_purchases", "plan_usage",
             "loan_installments", "loan_participants", "loans", "subscriptions", "investments", "debt_records",
             "journal_entry_lines", "journal_entries", "people", "tags", "accounts");
 

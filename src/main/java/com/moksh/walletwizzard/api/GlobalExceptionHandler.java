@@ -24,6 +24,14 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(ex.getStatusCode(), ex.getReason() != null ? ex.getReason() : ex.getMessage());
     }
 
+    /** A Pro feature on the Free plan: 402, with which feature, so the app can show its upgrade screen. */
+    @ExceptionHandler(com.moksh.walletwizzard.plan.ProRequiredException.class)
+    public ProblemDetail handleProRequired(com.moksh.walletwizzard.plan.ProRequiredException ex) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.PAYMENT_REQUIRED, ex.getMessage());
+        p.setProperty("feature", ex.feature());
+        return p;
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     public ProblemDetail handleNotFound(ResourceNotFoundException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());

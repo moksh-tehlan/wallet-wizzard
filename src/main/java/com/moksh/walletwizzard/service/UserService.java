@@ -35,6 +35,7 @@ public class UserService {
     private final com.moksh.walletwizzard.account.AuthCodes codes;
     private final com.moksh.walletwizzard.account.AuthMailer mailer;
     private final com.moksh.walletwizzard.account.LoginThrottle throttle;
+    private final com.moksh.walletwizzard.plan.Plans plans;
 
     @Value("${app.jwt.expiration:86400}")
     private long jwtExpiration;
@@ -67,6 +68,7 @@ public class UserService {
                 .setParameter("uid", user.getId().toString())
                 .getSingleResult();
         accountSeeder.seedDefaultAccounts(user);
+        plans.startTrial(user.getId());
         mailer.sendCode(user.getEmail(), user.getName(), codes.issue(user.getId(), com.moksh.walletwizzard.account.AuthCodes.Purpose.VERIFY_EMAIL), false);
         log.info("Registered new user {} ({})", email, user.getId());
         return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());

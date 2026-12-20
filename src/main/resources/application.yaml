@@ -149,6 +149,10 @@ logging:
     com.moksh.walletwizzard: INFO
 
 app:
+  # Google Play subscriptions (WalletWizzard Pro). Unset = purchases can't be verified.
+  play:
+    package: ${PLAY_PACKAGE_NAME:com.moksh.walletwizzard}
+    service-account-json: ${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:}
   mail:
     from: ${MAIL_FROM:WalletWizzard <no-reply@walletwizzard.in>}
   oauth:

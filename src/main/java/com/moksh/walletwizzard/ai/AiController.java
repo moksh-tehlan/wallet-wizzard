@@ -32,6 +32,7 @@ import java.util.List;
 public class AiController {
 
     private final AiService ai;
+    private final com.moksh.walletwizzard.plan.Plans plans;
 
     /** Whether the app should show its AI features at all. */
     @GetMapping("/status")
@@ -41,17 +42,20 @@ public class AiController {
 
     @GetMapping("/recap")
     public Insights recap(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate week) {
+        plans.requirePro("recap", "The weekly recap is part of Pro.");
         return ai.recap(week);
     }
 
     @PostMapping("/nudge")
     public AiDtos.Nudge nudge(@Valid @RequestBody AiDtos.NudgeRequest request) {
+        plans.requirePro("nudge", "Reminder messages written for you are part of Pro.");
         return ai.nudge(request);
     }
 
     /** Turns a note typed on a bank-SMS notification into the entry to record (the app records it). */
     @PostMapping("/resolve")
     public AiDtos.Resolution resolve(@Valid @RequestBody AiDtos.ResolveRequest request) {
+        plans.requirePro("describe", "Adding by describing a payment is part of Pro.");
         return ai.resolve(request);
     }
 
@@ -67,21 +71,25 @@ public class AiController {
 
     @PostMapping("/chat")
     public ChatReply chat(@Valid @RequestBody ChatRequest request) {
+        plans.useAssistantQuestion();
         return ai.chat(request.summary(), request.messages());
     }
 
     @PostMapping("/parse")
     public TransactionDraft parse(@Valid @RequestBody ParseRequest request) {
+        plans.requirePro("describe", "Adding by typing is part of Pro.");
         return ai.parse(request.text());
     }
 
     @PostMapping("/categorize")
     public List<CategoryGuess> categorize(@Valid @RequestBody CategorizeRequest request) {
+        plans.requirePro("categorize", "Automatic labels for bank SMS are part of Pro.");
         return ai.categorize(request.payees());
     }
 
     @GetMapping("/insights")
     public Insights insights(@RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month) {
+        plans.requirePro("insights", "Monthly insights are part of Pro.");
         return ai.insights(month);
     }
 }

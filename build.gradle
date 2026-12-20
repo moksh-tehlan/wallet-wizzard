@@ -27,6 +27,7 @@ dependencies {
     // Web (needed for HTTP/SSE MCP transport)
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-mail'
+    implementation 'com.google.auth:google-auth-library-oauth2-http:1.23.0'
 
     // Core
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
