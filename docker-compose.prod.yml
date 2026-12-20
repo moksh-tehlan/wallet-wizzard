@@ -21,6 +21,41 @@ services:
     networks:
       - walletwizzard-net
 
+  # Nightly logical backup: pg_dump (custom format) streamed to S3 at ~02:30 IST, plus one on every deploy.
+  # The bucket keeps 30 days; the server's role can only add files there, never read or delete them.
+  db-backup:
+    image: postgres:17-alpine
+    container_name: walletwizzard-db-backup
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+      BACKUP_BUCKET: walletwizzard-db-backups-711427856500
+      AWS_DEFAULT_REGION: ap-south-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -o pipefail   # a failed pg_dump must not look like a successful upload
+        apk add --no-cache aws-cli >/dev/null || { echo "backup: could not install aws-cli"; sleep 3600; exit 1; }
+        backup() {
+          key="daily/walletwizzard-$$(date -u +%Y-%m-%dT%H%M)Z.dump"
+          if pg_dump -h postgres -U walletwizzard -d walletwizzard -Fc | aws s3 cp - "s3://$$BACKUP_BUCKET/$$key"; then
+            echo "backup: uploaded $$key"
+          else
+            echo "backup: FAILED for $$key"
+          fi
+        }
+        backup
+        while true; do
+          now=$$(date -u +%s); next=$$(date -u -d "$$(date -u +%Y-%m-%d) 21:00" +%s)
+          [ "$$next" -le "$$now" ] && next=$$((next + 86400))
+          sleep $$((next - now)); backup
+        done
+    networks:
+      - walletwizzard-net
+
   app:
     image: ${DOCKER_IMAGE}:${IMAGE_TAG:-latest}   # e.g. 711427856500.dkr.ecr.ap-south-1.amazonaws.com/walletwizzard:v1.0.0
     container_name: walletwizzard-app
