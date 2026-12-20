@@ -89,6 +89,11 @@ public class ResponsesAgent {
         return run(feature, instructions, input, tools, cacheKey, listener, null);
     }
 
+    /** A one-shot run (no streaming) on [model], e.g. the cheaper model for insights. */
+    public String runWith(String model, String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools) {
+        return run(feature, instructions, input, tools, null, Listener.NONE, model);
+    }
+
     /** With [modelOverride] (null = the configured model), e.g. a cheaper model for Free-plan questions. */
     public String run(String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools,
                       String cacheKey, Listener listener, String modelOverride) {
