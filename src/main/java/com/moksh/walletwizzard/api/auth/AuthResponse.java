@@ -9,9 +9,10 @@ public record AuthResponse(
         long expiresIn,
         UUID userId,
         String email,
-        String name
+        String name,
+        boolean emailVerified
 ) {
-    public static AuthResponse of(String token, String refreshToken, long expiresIn, UUID userId, String email, String name) {
-        return new AuthResponse(token, refreshToken, "Bearer", expiresIn, userId, email, name);
+    public static AuthResponse of(String token, String refreshToken, long expiresIn, UUID userId, String email, String name, boolean emailVerified) {
+        return new AuthResponse(token, refreshToken, "Bearer", expiresIn, userId, email, name, emailVerified);
     }
 }

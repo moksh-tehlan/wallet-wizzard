@@ -46,10 +46,7 @@ public class DefaultAccountSeeder {
         List<Account> leaves = new ArrayList<>();
 
         leaves.add(leaf(user, "Cash",                    AccountType.ASSET,     AccountSubType.CASH_AND_WALLET, cashGroup));
-        leaves.add(leaf(user, "Bank Account — Checking", AccountType.ASSET,     AccountSubType.BANK_ACCOUNT,    bankGroup));
-        leaves.add(leaf(user, "Bank Account — Savings",  AccountType.ASSET,     AccountSubType.BANK_ACCOUNT,    bankGroup));
-
-        leaves.add(leaf(user, "Credit Card",             AccountType.LIABILITY, AccountSubType.CREDIT_CARD,     creditCards));
+        // No placeholder banks or cards: people add their real ones (named, with today's balance) during setup.
 
         leaves.add(leaf(user, "Salary",                  AccountType.INCOME,    AccountSubType.INCOME_ACCOUNT,  null));
         leaves.add(leaf(user, "Freelance Income",        AccountType.INCOME,    AccountSubType.INCOME_ACCOUNT,  null));

@@ -26,6 +26,7 @@ ext {
 dependencies {
     // Web (needed for HTTP/SSE MCP transport)
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-mail'
 
     // Core
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
