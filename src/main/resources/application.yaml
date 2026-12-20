@@ -149,6 +149,11 @@ logging:
     com.moksh.walletwizzard: INFO
 
 app:
+  ai:
+    # Cheaper models: light = add-by-typing, describe-a-payment, summaries, reminder texts;
+    # free-chat = the Free plan's assistant questions (Pro and trial use spring.ai.openai.chat.options.model).
+    light-model: ${OPENAI_LIGHT_MODEL:gpt-5.4-mini}
+    free-chat-model: ${OPENAI_FREE_CHAT_MODEL:gpt-6.1-terra}
   # Google Play subscriptions (WalletWizzard Pro). Unset = purchases can't be verified.
   play:
     package: ${PLAY_PACKAGE_NAME:com.moksh.walletwizzard}

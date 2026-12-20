@@ -12,6 +12,7 @@ import com.moksh.walletwizzard.entity.Account;
 import com.moksh.walletwizzard.enums.AccountSubType;
 import com.moksh.walletwizzard.service.AccountService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.ai.chat.client.ChatClient;
@@ -57,12 +58,18 @@ public class AiService {
     private final com.moksh.walletwizzard.service.DebtService debts;
     private final com.moksh.walletwizzard.service.PersonService people;
     private final String modelName;
+    private final String lightModel;
+    private final String freeChatModel;
+    private final com.moksh.walletwizzard.plan.Plans plans;
     private final Map<String, AtomicInteger> usage = new ConcurrentHashMap<>();
 
     public AiService(ObjectProvider<ChatModel> chatModel, ResponsesAgent agent, ReadOnlyFinanceTools tools, AccountService accounts,
                      AiProfileStore profiles, com.moksh.walletwizzard.service.DebtService debts,
                      com.moksh.walletwizzard.service.PersonService people,
-                     @Value("${spring.ai.openai.chat.options.model:}") String modelName) {
+                     @Value("${spring.ai.openai.chat.options.model:}") String modelName,
+                     @Value("${app.ai.light-model:gpt-5.4-mini}") String lightModel,
+                     @Value("${app.ai.free-chat-model:gpt-6.1-terra}") String freeChatModel,
+                     com.moksh.walletwizzard.plan.Plans plans) {
         this.chatModel = chatModel;
         this.agent = agent;
         this.tools = tools;
@@ -71,6 +78,9 @@ public class AiService {
         this.debts = debts;
         this.people = people;
         this.modelName = modelName;
+        this.lightModel = lightModel;
+        this.freeChatModel = freeChatModel;
+        this.plans = plans;
     }
 
     public boolean enabled() {
@@ -128,8 +138,20 @@ public class AiService {
                 .map(t -> ResponsesAgent.message(t.role(), t.content()))
                 .toList();
         List<org.springframework.ai.tool.ToolCallback> toolbox = new ChatToolbox(tools.forUser(user), TOOL_JSON).current();
-        String reply = run(user, () -> agent.run("chat", instructions, messages, toolbox, "chat", listener));
+        // Pro (and trial) get the strongest model; Free questions use the cheaper one.
+        String model = plans.isPro() ? null : freeChatModel;
+        String reply = run(user, () -> agent.run(model == null ? "chat" : "chat-free", instructions, messages, toolbox, "chat", listener, model));
         return new ChatReply(guard(reply), summary, fold);
+    }
+
+    /** What the monthly card and the weekly recap need: fewer tools means far fewer tokens on every request. */
+    static final Set<String> INSIGHTS_TOOLS = Set.of("get_spending_by_category", "get_spending_by_merchant", "get_cash_flow",
+            "get_budget_status", "get_upcoming_bills", "get_upcoming_loan_payments", "list_accounts", "get_liquid_net_worth");
+    static final Set<String> RECAP_TOOLS = Set.of("get_spending_by_category", "get_spending_by_merchant", "get_cash_flow",
+            "get_upcoming_bills", "get_upcoming_loan_payments");
+
+    static List<org.springframework.ai.tool.ToolCallback> only(List<org.springframework.ai.tool.ToolCallback> all, Set<String> names) {
+        return all.stream().filter(t -> names.contains(t.getToolDefinition().name())).toList();
     }
 
     private static final ObjectMapper TOOL_JSON = JsonMapper.builder().build();
@@ -157,7 +179,7 @@ public class AiService {
 
     private String summarize(String previous, List<ChatTurn> turns) {
         String transcript = turns.stream().map(t -> t.role() + ": " + t.content()).collect(Collectors.joining("\n\n"));
-        String text = client().prompt()
+        String text = light()
                 .system(SUMMARIZE_SYSTEM)
                 .user((previous == null || previous.isBlank() ? "" : "Summary so far:\n" + previous + "\n\n")
                         + "New part of the conversation:\n" + transcript)
@@ -250,7 +272,7 @@ public class AiService {
         String expense = list(all, a -> a.getSubType() == AccountSubType.EXPENSE_ACCOUNT, a -> "expense");
         String income = list(all, a -> a.getSubType() == AccountSubType.INCOME_ACCOUNT, a -> "income");
 
-        TransactionDraft draft = run(user, () -> client().prompt()
+        TransactionDraft draft = run(user, () -> light()
                 .system(PARSE_SYSTEM.formatted(today(), LocalDate.now(), money, expense, income) + aboutBlock(user))
                 .user(text)
                 .call()
@@ -305,6 +327,7 @@ public class AiService {
 
         List<String> labels = profiles.pastLabels(user);
         String persona = aboutBlock(user) + (labels.isEmpty() ? "" : LABELS_PREFIX + String.join("\n", labels));
+        // Stays on the main model: in a side-by-side test the light one left utilities unlabelled and labelled people.
         CategoryGuesses result = run(user, () -> client().prompt()
                 .system(CATEGORIZE_SYSTEM.formatted(expense, income) + persona)
                 .user(lines)
@@ -357,12 +380,12 @@ public class AiService {
     /** Generated insights per user and month: Home loads them often, the model should run rarely. */
     private record CachedInsights(Insights insights, LocalDate edition) {}
     private final Map<String, CachedInsights> insightsCache = new ConcurrentHashMap<>();
-    /** A new set each morning: the current month's insights are rewritten on the first open after 7am. */
+    /** A new set each week: the current month's insights are rewritten on the first open after 7am on Monday. */
     static final int NEW_INSIGHTS_HOUR = 7;
 
-    /** The day whose morning set is current: before 7am it's still yesterday's. */
+    /** The Monday whose set is current: until 7am that Monday, it's still the previous week's. */
     static LocalDate insightsEdition(LocalDateTime now) {
-        return now.minusHours(NEW_INSIGHTS_HOUR).toLocalDate();
+        return now.minusHours(NEW_INSIGHTS_HOUR).toLocalDate().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
     }
 
     public Insights insights(YearMonth month) {
@@ -383,7 +406,7 @@ public class AiService {
         String text = run(user, () -> agent.run("insights",
                 INSIGHTS_SYSTEM.formatted(today(), month, month.atDay(1), month.atEndOfMonth()) + aboutBlock(user),
                 List.of(ResponsesAgent.message("user", "Write the insights for " + month + ".")),
-                tools.forUser(user)));
+                only(tools.forUser(user), INSIGHTS_TOOLS)));
         List<String> points = text == null ? List.of() : text.lines()
                 .map(l -> l.replaceFirst("^\\s*([-*•]|\\d+[.)])\\s*", "").trim())
                 .filter(l -> !l.isBlank())
@@ -443,7 +466,7 @@ public class AiService {
                 r.payee() == null ? "(nothing)" : r.payee(), r.text());
 
         final String ctx = context;
-        AiDtos.Resolution m = run(user, () -> client().prompt().system(ctx).user(facts).call().entity(AiDtos.Resolution.class));
+        AiDtos.Resolution m = run(user, () -> light().system(ctx).user(facts).call().entity(AiDtos.Resolution.class));
         return check(m, out, r, byId, openDebts, persons);
     }
 
@@ -523,7 +546,7 @@ public class AiService {
                 r.name(), amount,
                 r.since() == null ? "" : "Owed since: " + r.since().format(DateTimeFormatter.ofPattern("d MMM yyyy")) + "\n",
                 r.note() == null || r.note().isBlank() ? "" : "What it was for: " + r.note() + "\n");
-        String text = run(user, () -> client().prompt().system(NUDGE_SYSTEM).user(facts).call().content());
+        String text = run(user, () -> light().system(NUDGE_SYSTEM).user(facts).call().content());
         return new AiDtos.Nudge(text == null ? "" : text.strip());
     }
 
@@ -565,7 +588,7 @@ public class AiService {
         String text = run(user, () -> agent.run("recap",
                 RECAP_SYSTEM.formatted(today(), monday, sunday, monday.minusDays(7), monday.minusDays(1)) + aboutBlock(user),
                 List.of(ResponsesAgent.message("user", "Write the recap for the week of " + monday + ".")),
-                tools.forUser(user)));
+                only(tools.forUser(user), RECAP_TOOLS)));
         List<String> points = text == null ? List.of() : text.lines()
                 .map(l -> l.replaceFirst("^\\s*([-*•]|\\d+[.)])\\s*", "").trim())
                 .filter(l -> !l.isBlank())
@@ -588,6 +611,11 @@ public class AiService {
             """;
 
     // ── Plumbing ────────────────────────────────────────────────────────────
+
+    /** Short, structured jobs (parsing a sentence, summaries, reminder texts) run on the cheaper model. */
+    private ChatClient.ChatClientRequestSpec light() {
+        return client().prompt().options(OpenAiChatOptions.builder().model(lightModel));
+    }
 
     private ChatClient client() {
         ChatModel model = chatModel.getIfAvailable();
