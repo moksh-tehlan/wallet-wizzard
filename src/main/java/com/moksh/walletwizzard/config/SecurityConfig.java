@@ -62,6 +62,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/actuator/health",
                                 "/actuator/info",
+                                "/privacy",
+                                "/terms",
                                 "/.well-known/oauth-authorization-server",
                                 "/.well-known/oauth-protected-resource",
                                 "/oauth2/register",
