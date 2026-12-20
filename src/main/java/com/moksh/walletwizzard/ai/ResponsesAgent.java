@@ -86,12 +86,24 @@ public class ResponsesAgent {
      */
     public String run(String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools,
                       String cacheKey, Listener listener) {
+        return run(feature, instructions, input, tools, cacheKey, listener, null);
+    }
+
+    /** A one-shot run (no streaming) on [model], e.g. the cheaper model for insights. */
+    public String runWith(String model, String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools) {
+        return run(feature, instructions, input, tools, null, Listener.NONE, model);
+    }
+
+    /** With [modelOverride] (null = the configured model), e.g. a cheaper model for Free-plan questions. */
+    public String run(String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools,
+                      String cacheKey, Listener listener, String modelOverride) {
+        String useModel = modelOverride == null || modelOverride.isBlank() ? model : modelOverride;
         Usage usage = new Usage();
         int round = 0;
         try {
             long deadline = System.nanoTime() + DEADLINE.toNanos();
             // [tools] may grow between rounds (the assistant can add areas), so they're read again for each request.
-            Response response = stream(params(instructions, input, functions(tools), null, cacheKey), listener, usage);
+            Response response = stream(params(useModel, instructions, input, functions(tools), null, cacheKey), listener, usage);
             for (; round < MAX_ROUNDS; round++) {
                 if (System.nanoTime() > deadline) throw new IllegalStateException("The assistant took too long to answer.");
                 List<ResponseFunctionToolCall> calls = response.output().stream()
@@ -107,11 +119,11 @@ public class ResponsesAgent {
                             ResponseInputItem.FunctionCallOutput.builder().callId(call.callId()).output(output).build()));
                 }
                 // The stored previous response carries the conversation, its reasoning and the calls; send only results.
-                response = stream(params(instructions, results, functions(tools), response.id(), cacheKey), listener, usage);
+                response = stream(params(useModel, instructions, results, functions(tools), response.id(), cacheKey), listener, usage);
             }
             throw new IllegalStateException("The assistant kept looking things up without answering.");
         } finally {
-            usage.record(feature, model, round, meters.getIfAvailable());
+            usage.record(feature, useModel, round, meters.getIfAvailable());
         }
     }
 
@@ -166,7 +178,7 @@ public class ResponsesAgent {
                 .build());
     }
 
-    private ResponseCreateParams params(String instructions, List<ResponseInputItem> input, List<FunctionTool> functions, String previous, String cacheKey) {
+    private ResponseCreateParams params(String model, String instructions, List<ResponseInputItem> input, List<FunctionTool> functions, String previous, String cacheKey) {
         ResponseCreateParams.Builder b = ResponseCreateParams.builder()
                 .model(model)
                 .instructions(instructions)

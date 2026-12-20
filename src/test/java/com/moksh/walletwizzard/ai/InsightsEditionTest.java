@@ -10,11 +10,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class InsightsEditionTest {
 
     @Test
-    void newSetStartsAtSevenInTheMorning() {
-        LocalDate today = LocalDate.of(2026, 12, 14);
-        assertEquals(today.minusDays(1), AiService.insightsEdition(today.atTime(6, 59)));
-        assertEquals(today, AiService.insightsEdition(today.atTime(7, 0)));
-        assertEquals(today, AiService.insightsEdition(today.atTime(23, 59)));
-        assertEquals(today, AiService.insightsEdition(LocalDateTime.of(2026, 12, 15, 0, 30)));
+    void newSetStartsAtSevenOnMondayMorning() {
+        LocalDate monday = LocalDate.of(2026, 12, 14);
+        assertEquals(monday.minusWeeks(1), AiService.insightsEdition(monday.atTime(6, 59)));
+        assertEquals(monday, AiService.insightsEdition(monday.atTime(7, 0)));
+        assertEquals(monday, AiService.insightsEdition(LocalDateTime.of(2026, 12, 17, 12, 0)));
+        assertEquals(monday, AiService.insightsEdition(LocalDateTime.of(2026, 12, 21, 6, 0)));
+        assertEquals(monday.plusWeeks(1), AiService.insightsEdition(LocalDateTime.of(2026, 12, 21, 7, 0)));
     }
 }

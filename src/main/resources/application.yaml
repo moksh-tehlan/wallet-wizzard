@@ -149,6 +149,14 @@ logging:
     com.moksh.walletwizzard: INFO
 
 app:
+  ai:
+    # Which model does which job (prices per 1M tokens in/out, Dec 2026): gpt-6.2-sol $2/$10 (Pro chat; default
+    # for anything unset), gpt-6-luna $0.10/$0.50. Luna matched Sol side by side on add-by-typing (8/8) and SMS
+    # labels (19/20), and handled Free questions including the guardrail cases.
+    light-model: ${OPENAI_LIGHT_MODEL:gpt-6-luna}           # add-by-typing, describe-a-payment, reminders, chat summaries
+    label-model: ${OPENAI_LABEL_MODEL:gpt-6-luna}           # SMS payee labels
+    free-chat-model: ${OPENAI_FREE_CHAT_MODEL:gpt-6-luna}   # Free plan's assistant questions
+    report-model: ${OPENAI_REPORT_MODEL:${spring.ai.openai.chat.options.model}}  # insights, weekly recap: kept on Sol
   # Google Play subscriptions (WalletWizzard Pro). Unset = purchases can't be verified.
   play:
     package: ${PLAY_PACKAGE_NAME:com.moksh.walletwizzard}
