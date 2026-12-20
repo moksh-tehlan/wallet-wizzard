@@ -24,6 +24,8 @@ public class Plans {
     public static final int FREE_BUDGETS = 3;
     public static final int FREE_GOALS = 1;
     public static final int FREE_ASSISTANT_PER_MONTH = 5;
+    /** Pro's fair-use limit: far above real use, but caps the cost of a runaway script or a shared account. */
+    public static final int PRO_ASSISTANT_PER_MONTH = 600;
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 
     public enum Tier { FREE, TRIAL, PRO }
@@ -67,8 +69,18 @@ public class Plans {
     /** Counts one assistant question; on Free, only {@link #FREE_ASSISTANT_PER_MONTH} a month. */
     @Transactional
     public void useAssistantQuestion() {
-        if (isPro()) return;
         UUID user = TenantContext.getCurrentUser();
+        if (isPro()) {
+            Integer used = jdbc.queryForObject("""
+                    INSERT INTO plan_usage (user_id, period, assistant_pro) VALUES (?, ?, 1)
+                    ON CONFLICT (user_id, period) DO UPDATE SET assistant_pro = plan_usage.assistant_pro + 1
+                    RETURNING assistant_pro""", Integer.class, user, period());
+            if (used != null && used > PRO_ASSISTANT_PER_MONTH) {
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
+                        "You've asked " + PRO_ASSISTANT_PER_MONTH + " questions this month, the fair-use limit. It resets on the 1st.");
+            }
+            return;
+        }
         if (assistantUsed(user) >= FREE_ASSISTANT_PER_MONTH) {
             throw new ProRequiredException("assistant",
                     "You've used your " + FREE_ASSISTANT_PER_MONTH + " free questions this month. Get Pro to keep asking.");

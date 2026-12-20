@@ -86,18 +86,18 @@ public class ResponsesAgent {
      */
     public String run(String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools,
                       String cacheKey, Listener listener) {
-        Map<String, ToolCallback> byName = tools.stream().collect(Collectors.toMap(t -> t.getToolDefinition().name(), Function.identity()));
-        List<FunctionTool> functions = tools.stream().map(this::function).toList();
         Usage usage = new Usage();
         int round = 0;
         try {
             long deadline = System.nanoTime() + DEADLINE.toNanos();
-            Response response = stream(params(instructions, input, functions, null, cacheKey), listener, usage);
+            // [tools] may grow between rounds (the assistant can add areas), so they're read again for each request.
+            Response response = stream(params(instructions, input, functions(tools), null, cacheKey), listener, usage);
             for (; round < MAX_ROUNDS; round++) {
                 if (System.nanoTime() > deadline) throw new IllegalStateException("The assistant took too long to answer.");
                 List<ResponseFunctionToolCall> calls = response.output().stream()
                         .map(ResponseOutputItem::functionCall).flatMap(Optional::stream).toList();
                 if (calls.isEmpty()) return text(response);
+                Map<String, ToolCallback> byName = tools.stream().collect(Collectors.toMap(t -> t.getToolDefinition().name(), Function.identity(), (a, b) -> a));
                 List<ResponseInputItem> results = new ArrayList<>();
                 for (ResponseFunctionToolCall call : calls) {
                     listener.onTool(call.name());
@@ -107,12 +107,16 @@ public class ResponsesAgent {
                             ResponseInputItem.FunctionCallOutput.builder().callId(call.callId()).output(output).build()));
                 }
                 // The stored previous response carries the conversation, its reasoning and the calls; send only results.
-                response = stream(params(instructions, results, functions, response.id(), cacheKey), listener, usage);
+                response = stream(params(instructions, results, functions(tools), response.id(), cacheKey), listener, usage);
             }
             throw new IllegalStateException("The assistant kept looking things up without answering.");
         } finally {
             usage.record(feature, model, round, meters.getIfAvailable());
         }
+    }
+
+    private List<FunctionTool> functions(List<ToolCallback> tools) {
+        return List.copyOf(tools).stream().map(this::function).toList();
     }
 
     /** One request, streamed: text is passed on as it arrives; returns the finished response. */
