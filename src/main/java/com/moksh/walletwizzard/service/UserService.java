@@ -69,7 +69,7 @@ public class UserService {
         accountSeeder.seedDefaultAccounts(user);
         mailer.sendCode(user.getEmail(), user.getName(), codes.issue(user.getId(), com.moksh.walletwizzard.account.AuthCodes.Purpose.VERIFY_EMAIL), false);
         log.info("Registered new user {} ({})", email, user.getId());
-        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName());
+        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());
     }
 
     @Transactional(readOnly = true)
@@ -99,7 +99,7 @@ public class UserService {
             throw new com.moksh.walletwizzard.exception.AuthenticationException("Invalid email or password.");
         }
         throttle.succeeded(email);
-        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName());
+        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());
     }
 
     @Transactional(readOnly = true)
@@ -123,7 +123,7 @@ public class UserService {
         if (sv != null && ((Number) sv).intValue() != user.getSessionVersion()) {
             throw new com.moksh.walletwizzard.exception.AuthenticationException("You were signed out. Please sign in again.");
         }
-        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName());
+        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());
     }
 
     // ── Email verification, password reset, profile ─────────────────────────
@@ -192,7 +192,7 @@ public class UserService {
         user.setEmailVerified(true); // they just proved they read this inbox
         user.setSessionVersion(user.getSessionVersion() + 1);
         throttle.succeeded(email);
-        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName());
+        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());
     }
 
     /** Needs the current password; signs out other devices and returns a fresh session for this one. */
@@ -205,7 +205,7 @@ public class UserService {
         checkPassword(newPassword);
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setSessionVersion(user.getSessionVersion() + 1);
-        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName());
+        return AuthResponse.of(generateToken(user), generateRefreshToken(user), jwtExpiration, user.getId(), user.getEmail(), user.getName(), user.isEmailVerified());
     }
 
     @Transactional
