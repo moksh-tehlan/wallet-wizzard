@@ -33,6 +33,7 @@ public class AiController {
 
     private final AiService ai;
     private final com.moksh.walletwizzard.plan.Plans plans;
+    private final AiChatStream chatStream;
 
     /** Whether the app should show its AI features at all. */
     @GetMapping("/status")
@@ -73,6 +74,14 @@ public class AiController {
     public ChatReply chat(@Valid @RequestBody ChatRequest request) {
         plans.useAssistantQuestion();
         return ai.chat(request.summary(), request.messages());
+    }
+
+    /** The same as /chat, streamed as it's written (see {@link AiChatStream}). */
+    @PostMapping(value = "/chat/stream", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter chatStream(@Valid @RequestBody ChatRequest request) {
+        if (!ai.enabled()) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "The assistant isn't available right now.");
+        plans.useAssistantQuestion();
+        return chatStream.start(com.moksh.walletwizzard.config.TenantContext.getCurrentUser(), request);
     }
 
     @PostMapping("/parse")

@@ -111,15 +111,21 @@ public class AiService {
     static final int KEEP_RECENT = 6;
 
     public ChatReply chat(String previousSummary, List<ChatTurn> history) {
-        UUID user = currentUser();
+        return chat(currentUser(), previousSummary, history, ResponsesAgent.Listener.NONE);
+    }
+
+    /** One assistant turn for [user], streamed to [listener] as it's written (the caller may be off the request thread). */
+    public ChatReply chat(UUID user, String previousSummary, List<ChatTurn> history, ResponsesAgent.Listener listener) {
         int fold = foldCount(previousSummary, history);
         String summary = fold == 0 ? previousSummary : run(user, () -> summarize(previousSummary, history.subList(0, fold)));
-        String instructions = CHAT_SYSTEM.formatted(today()) + aboutBlock(user)
-                + (summary == null || summary.isBlank() ? "" : SUMMARY_PREFIX + summary);
+        // Fixed text first and what changes (profile, summary, date) last, so OpenAI can reuse the cached start.
+        String instructions = CHAT_SYSTEM + aboutBlock(user)
+                + (summary == null || summary.isBlank() ? "" : SUMMARY_PREFIX + summary)
+                + "\n\nToday is " + today() + " (Asia/Kolkata).";
         var messages = history.subList(fold, history.size()).stream()
                 .map(t -> ResponsesAgent.message(t.role(), t.content()))
                 .toList();
-        String reply = run(user, () -> agent.run(instructions, messages, tools.forUser(user)));
+        String reply = run(user, () -> agent.run("chat", instructions, messages, tools.forUser(user), "chat", listener));
         return new ChatReply(reply, summary, fold);
     }
 
@@ -155,7 +161,7 @@ public class AiService {
             """;
 
     private static final String CHAT_SYSTEM = """
-            You are the assistant inside WalletWizzard, one person's personal finance app in India. Today is %s (Asia/Kolkata).
+            You are the assistant inside WalletWizzard, one person's personal finance app in India.
 
             Answer from their data using the tools; never guess or invent a number. If the tools can't answer, say so.
             Amounts are in rupees: write them like ₹1,24,500 (Indian grouping), dropping paise unless they matter.
@@ -164,7 +170,9 @@ public class AiService {
             (direction GIVEN, e.g. "Bike loan to Arjun" means Arjun pays them), an IOU someone owes them, a co-borrower's
             share of a loan. When listing dues, put those under a separate "Coming in" line, never as their payments.
             "Who owes me" means all three: debts (IOUs), loans they gave, and co-borrower shares (check each).
-            Be brief: the answer first, then at most a few short lines or bullets. No headings.
+            Be brief: this is read on a phone. Lead with the answer in one sentence, then at most 3 short bullets
+            (about 60 words in all) unless they ask for detail or a full list. No headings, no tables, no preamble
+            like "Let me check", and don't repeat the question.
 
             You can only read their data. If they ask you to add, change or delete something, tell them how to do it in
             the app instead: the + button adds a transaction, and tapping a transaction shows Edit.
@@ -322,7 +330,7 @@ public class AiService {
     }
 
     private Insights generateInsights(UUID user, YearMonth month) {
-        String text = run(user, () -> agent.run(
+        String text = run(user, () -> agent.run("insights",
                 INSIGHTS_SYSTEM.formatted(today(), month, month.atDay(1), month.atEndOfMonth()) + aboutBlock(user),
                 List.of(ResponsesAgent.message("user", "Write the insights for " + month + ".")),
                 tools.forUser(user)));
@@ -504,7 +512,7 @@ public class AiService {
         boolean finished = sunday.isBefore(LocalDate.now());
         Insights cached = recapCache.get(key);
         if (cached != null && finished) return cached;
-        String text = run(user, () -> agent.run(
+        String text = run(user, () -> agent.run("recap",
                 RECAP_SYSTEM.formatted(today(), monday, sunday, monday.minusDays(7), monday.minusDays(1)) + aboutBlock(user),
                 List.of(ResponsesAgent.message("user", "Write the recap for the week of " + monday + ".")),
                 tools.forUser(user)));
@@ -548,7 +556,7 @@ public class AiService {
         usage.keySet().removeIf(k -> !k.endsWith("|" + LocalDate.now())); // forget earlier days
         try {
             return call.get();
-        } catch (ResponseStatusException e) {
+        } catch (ResponseStatusException | AiChatStream.Gone e) {
             throw e;
         } catch (RuntimeException e) {
             log.warn("AI call failed: {}", e.toString());

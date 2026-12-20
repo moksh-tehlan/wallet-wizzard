@@ -1,6 +1,7 @@
 package com.moksh.walletwizzard.ai;
 
 import com.openai.client.OpenAIClient;
+import com.openai.core.http.StreamResponse;
 import com.openai.core.JsonValue;
 import com.openai.models.Reasoning;
 import com.openai.models.ReasoningEffort;
@@ -12,8 +13,11 @@ import com.openai.models.responses.ResponseFunctionToolCall;
 import com.openai.models.responses.ResponseInputItem;
 import com.openai.models.responses.ResponseOutputItem;
 import com.openai.models.responses.ResponseOutputMessage;
+import com.openai.models.responses.ResponseStreamEvent;
+import com.openai.models.responses.ResponseUsage;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.openai.setup.OpenAiSetup;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
@@ -34,6 +38,7 @@ import java.util.stream.Collectors;
  * until it answers. Used for the assistant and insights because current reasoning models (e.g. gpt-6.2-sol) can't
  * combine tools with reasoning on /v1/chat/completions, which is all Spring AI's chat model speaks.
  */
+@Slf4j
 @Component
 public class ResponsesAgent {
 
@@ -63,29 +68,91 @@ public class ResponsesAgent {
         this.meters = meters;
     }
 
+    /** Hears an answer while it's being written: each tool it looks something up with, and each piece of text. */
+    public interface Listener {
+        Listener NONE = new Listener() {};
+        default void onTool(String toolName) {}
+        default void onText(String delta) {}
+    }
+
     /** One turn of a conversation: returns the model's final text after any tool calls. */
-    public String run(String instructions, List<ResponseInputItem> input, List<ToolCallback> tools) {
+    public String run(String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools) {
+        return run(feature, instructions, input, tools, null, Listener.NONE);
+    }
+
+    /**
+     * Like {@link #run(String, String, List, List)}, streaming as it goes. [cacheKey] groups one person's requests so
+     * OpenAI reuses the cached prefix (instructions + tools) across their questions; [feature] labels the token log.
+     */
+    public String run(String feature, String instructions, List<ResponseInputItem> input, List<ToolCallback> tools,
+                      String cacheKey, Listener listener) {
         Map<String, ToolCallback> byName = tools.stream().collect(Collectors.toMap(t -> t.getToolDefinition().name(), Function.identity()));
         List<FunctionTool> functions = tools.stream().map(this::function).toList();
-
-        long deadline = System.nanoTime() + DEADLINE.toNanos();
-        Response response = client().responses().create(params(instructions, input, functions, null));
-        for (int round = 0; round < MAX_ROUNDS; round++) {
-            if (System.nanoTime() > deadline) throw new IllegalStateException("The assistant took too long to answer.");
-            List<ResponseFunctionToolCall> calls = response.output().stream()
-                    .map(ResponseOutputItem::functionCall).flatMap(Optional::stream).toList();
-            if (calls.isEmpty()) return text(response);
-            List<ResponseInputItem> results = new ArrayList<>();
-            for (ResponseFunctionToolCall call : calls) {
-                ToolCallback tool = byName.get(call.name());
-                String output = tool == null ? "Error: no tool named " + call.name() : tool.call(call.arguments());
-                results.add(ResponseInputItem.ofFunctionCallOutput(
-                        ResponseInputItem.FunctionCallOutput.builder().callId(call.callId()).output(output).build()));
+        Usage usage = new Usage();
+        int round = 0;
+        try {
+            long deadline = System.nanoTime() + DEADLINE.toNanos();
+            Response response = stream(params(instructions, input, functions, null, cacheKey), listener, usage);
+            for (; round < MAX_ROUNDS; round++) {
+                if (System.nanoTime() > deadline) throw new IllegalStateException("The assistant took too long to answer.");
+                List<ResponseFunctionToolCall> calls = response.output().stream()
+                        .map(ResponseOutputItem::functionCall).flatMap(Optional::stream).toList();
+                if (calls.isEmpty()) return text(response);
+                List<ResponseInputItem> results = new ArrayList<>();
+                for (ResponseFunctionToolCall call : calls) {
+                    listener.onTool(call.name());
+                    ToolCallback tool = byName.get(call.name());
+                    String output = tool == null ? "Error: no tool named " + call.name() : tool.call(call.arguments());
+                    results.add(ResponseInputItem.ofFunctionCallOutput(
+                            ResponseInputItem.FunctionCallOutput.builder().callId(call.callId()).output(output).build()));
+                }
+                // The stored previous response carries the conversation, its reasoning and the calls; send only results.
+                response = stream(params(instructions, results, functions, response.id(), cacheKey), listener, usage);
             }
-            // The stored previous response carries the conversation, its reasoning and the calls; send only results.
-            response = client().responses().create(params(instructions, results, functions, response.id()));
+            throw new IllegalStateException("The assistant kept looking things up without answering.");
+        } finally {
+            usage.record(feature, model, round, meters.getIfAvailable());
         }
-        throw new IllegalStateException("The assistant kept looking things up without answering.");
+    }
+
+    /** One request, streamed: text is passed on as it arrives; returns the finished response. */
+    private Response stream(ResponseCreateParams params, Listener listener, Usage usage) {
+        try (StreamResponse<ResponseStreamEvent> events = client().responses().createStreaming(params)) {
+            Response done = null;
+            for (ResponseStreamEvent e : (Iterable<ResponseStreamEvent>) events.stream()::iterator) {
+                e.outputTextDelta().ifPresent(d -> listener.onText(d.delta()));
+                if (e.completed().isPresent()) done = e.completed().get().response();
+                if (e.incomplete().isPresent()) done = e.incomplete().get().response(); // e.g. hit the output limit: keep what's there
+                if (e.failed().isPresent()) {
+                    throw new IllegalStateException("OpenAI failed: " + e.failed().get().response().error().map(Object::toString).orElse("unknown"));
+                }
+                if (e.error().isPresent()) throw new IllegalStateException("OpenAI error: " + e.error().get().message());
+            }
+            if (done == null) throw new IllegalStateException("OpenAI's stream ended without an answer.");
+            done.usage().ifPresent(usage::add);
+            return done;
+        }
+    }
+
+    /** Tokens one answer used across its rounds, logged and counted per feature so cost is visible. */
+    static final class Usage {
+        long input, cached, output, reasoning;
+
+        void add(ResponseUsage u) {
+            input += u.inputTokens();
+            cached += u.inputTokensDetails().cachedTokens();
+            output += u.outputTokens();
+            reasoning += u.outputTokensDetails().reasoningTokens();
+        }
+
+        void record(String feature, String model, int rounds, MeterRegistry meters) {
+            log.info("ai usage feature={} model={} rounds={} input={} cached={} output={} reasoning={}",
+                    feature, model, rounds + 1, input, cached, output, reasoning);
+            if (meters == null) return;
+            meters.counter("ai.tokens", "feature", feature, "kind", "input").increment(input - cached);
+            meters.counter("ai.tokens", "feature", feature, "kind", "cached").increment(cached);
+            meters.counter("ai.tokens", "feature", feature, "kind", "output").increment(output);
+        }
     }
 
     public static ResponseInputItem message(String role, String text) {
@@ -95,7 +162,7 @@ public class ResponsesAgent {
                 .build());
     }
 
-    private ResponseCreateParams params(String instructions, List<ResponseInputItem> input, List<FunctionTool> functions, String previous) {
+    private ResponseCreateParams params(String instructions, List<ResponseInputItem> input, List<FunctionTool> functions, String previous, String cacheKey) {
         ResponseCreateParams.Builder b = ResponseCreateParams.builder()
                 .model(model)
                 .instructions(instructions)
@@ -104,6 +171,7 @@ public class ResponsesAgent {
                 .maxOutputTokens(4000L);
         functions.forEach(b::addTool);
         if (previous != null) b.previousResponseId(previous);
+        if (cacheKey != null) b.promptCacheKey(cacheKey);
         return b.build();
     }
 
