@@ -76,11 +76,27 @@ public final class AiDtos {
     /**
      * What to record. action: EXPENSE | INCOME | TRANSFER | SETTLE_IOU | NEW_IOU | UNKNOWN.
      * TRANSFER: otherAccountId is where the money went (DEBIT) or came from (CREDIT).
-     * SETTLE_IOU: debtId. NEW_IOU: personId, or personName for someone new. UNKNOWN: reason.
+     * SETTLE_IOU: debtId. NEW_IOU: personId, or personName for someone new. UNKNOWN: reason, and when the note
+     * could mean a few things (lent? paid for something? a gift?), choices: up to 3 clear notes to pick from.
      */
     public record Resolution(String action, String title, String categoryId, String otherAccountId,
-                             String debtId, String personId, String personName, String reason) {
-        static Resolution unknown(String reason) { return new Resolution("UNKNOWN", null, null, null, null, null, null, reason); }
+                             String debtId, String personId, String personName, String reason, List<String> choices) {
+        public Resolution(String action, String title, String categoryId, String otherAccountId,
+                          String debtId, String personId, String personName, String reason) {
+            this(action, title, categoryId, otherAccountId, debtId, personId, personName, reason, null);
+        }
+        static Resolution unknown(String reason) { return unknown(reason, null); }
+        static Resolution unknown(String reason, List<String> choices) {
+            return new Resolution("UNKNOWN", null, null, null, null, null, null, reason, choices);
+        }
+
+        /** The model's suggestions, tidied: at most 3, short, distinct, none empty. */
+        static List<String> cleanChoices(List<String> raw) {
+            if (raw == null) return null;
+            List<String> out = raw.stream().filter(java.util.Objects::nonNull).map(String::trim)
+                    .filter(c -> !c.isEmpty() && c.length() <= 60).distinct().limit(3).toList();
+            return out.isEmpty() ? null : out;
+        }
     }
 
     public record Profile(@Size(max = AiProfileStore.MAX_ABOUT) String about) {}
