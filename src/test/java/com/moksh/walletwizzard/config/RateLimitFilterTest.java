@@ -41,9 +41,9 @@ class RateLimitFilterTest {
     }
 
     @Test
-    void signedInUsersGet120AMinute() throws Exception {
+    void signedInUsersGet600AMinute() throws Exception {
         signedInAs("11111111-1111-1111-1111-111111111111");
-        for (int i = 0; i < 120; i++) assertThat(call("GET", "/api/accounts", "203.0.113.7")).isEqualTo(200);
+        for (int i = 0; i < 600; i++) assertThat(call("GET", "/api/accounts", "203.0.113.7")).isEqualTo(200);
         assertThat(call("GET", "/api/accounts", "203.0.113.7")).isEqualTo(429);
         signedInAs("22222222-2222-2222-2222-222222222222");
         assertThat(call("GET", "/api/accounts", "203.0.113.7")).isEqualTo(200);
@@ -76,5 +76,12 @@ class RateLimitFilterTest {
         filter.clear(null, "203.0.113.10");
         assertThat(filter.coolOffs()).isEmpty();
         assertThat(call("POST", "/api/auth/login", "203.0.113.10")).isEqualTo(200);
+    }
+
+    @Test
+    void aBusySignedInUserIsNeverCooledOff() throws Exception {
+        signedInAs("33333333-3333-3333-3333-333333333333");
+        for (int i = 0; i < 600 + 20; i++) call("GET", "/api/accounts", "203.0.113.11");
+        assertThat(filter.coolOffs()).isEmpty(); // only the minute window applies; nothing lasts an hour
     }
 }
