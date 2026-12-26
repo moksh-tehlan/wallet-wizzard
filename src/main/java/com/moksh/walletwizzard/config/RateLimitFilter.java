@@ -23,14 +23,15 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Keeps any one person or machine from flooding the API: per signed-in user for everything, and per IP for the
  * signed-out doors (sign-up, sign-in, emailed codes, admin). Over a limit the answer is 429 with Retry-After.
- * Whoever trips a limit again and again ({@link #STRIKES} times in {@link #STRIKE_WINDOW}) is cooled off for
+ * Whoever trips one of those doors' limits again and again ({@link #STRIKES} times in {@link #STRIKE_WINDOW}) is cooled off for
  * {@link #COOL_OFF}. Counts are kept in memory (one server), so a deploy resets them.
  */
 @Slf4j
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    record Rule(String name, int limit, Duration window, boolean perIp, java.util.function.Predicate<HttpServletRequest> applies) {}
+    /** [strikes]: hitting this limit counts towards a cool-off (only the signed-out doors abuse comes through). */
+    record Rule(String name, int limit, Duration window, boolean perIp, boolean strikes, java.util.function.Predicate<HttpServletRequest> applies) {}
 
     static final int STRIKES = 5;
     static final Duration STRIKE_WINDOW = Duration.ofMinutes(10);
@@ -42,13 +43,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     /** Checked in order; every rule that applies must allow the request. */
     static final List<Rule> RULES = List.of(
-            new Rule("register", 10, Duration.ofHours(1), true, r -> post(r, "/api/auth/register")),
-            new Rule("login", 30, Duration.ofMinutes(15), true, r -> post(r, "/api/auth/login")),
-            new Rule("codes", 20, Duration.ofMinutes(15), true, r -> post(r, "/api/auth/forgot-password") || post(r, "/api/auth/reset-password")
+            new Rule("register", 10, Duration.ofHours(1), true, true, r -> post(r, "/api/auth/register")),
+            new Rule("login", 30, Duration.ofMinutes(15), true, true, r -> post(r, "/api/auth/login")),
+            new Rule("codes", 20, Duration.ofMinutes(15), true, true, r -> post(r, "/api/auth/forgot-password") || post(r, "/api/auth/reset-password")
                     || post(r, "/api/auth/verify-email") || post(r, "/api/auth/resend-verification")),
-            new Rule("admin", 10, Duration.ofMinutes(15), true, r -> r.getRequestURI().startsWith("/api/admin/")),
-            new Rule("signed-out", 300, Duration.ofMinutes(1), true, r -> currentUser() == null),
-            new Rule("user", 120, Duration.ofMinutes(1), false, r -> currentUser() != null)
+            new Rule("admin", 10, Duration.ofMinutes(15), true, true, r -> r.getRequestURI().startsWith("/api/admin/")),
+            new Rule("signed-out", 300, Duration.ofMinutes(1), true, false, r -> currentUser() == null),
+            // A signed-in person using the app normally: one tap can mean a dozen requests (every open screen
+            // refreshes), so this only stops scripts. It never earns a cool-off; the minute window is enough.
+            new Rule("user", 600, Duration.ofMinutes(1), false, false, r -> currentUser() != null)
     );
 
     private static final class Window {
@@ -92,7 +95,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 if (++w.count <= rule.limit()) continue;
                 retryAfter = Math.max(1, (w.start + rule.window().toMillis() - now) / 1000);
             }
-            strike(who, now);
+            if (rule.strikes()) strike(who, now);
             log.warn("Rate limit '{}' hit by {}", rule.name(), who);
             reject(response, retryAfter, "Too many requests. Try again in " + human(retryAfter) + ".");
             return;
