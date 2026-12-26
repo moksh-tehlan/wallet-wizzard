@@ -790,7 +790,7 @@ public class ReportingService {
         String efStatus = monthsCovered == null ? "UNKNOWN"
                 : monthsCovered < 1 ? "CRITICAL" : monthsCovered < 3 ? "LOW"
                 : monthsCovered < 6 ? "ADEQUATE" : "STRONG";
-        int efScore = monthsCovered == null ? 0 : (int) Math.min(monthsCovered / 6.0 * 40, 40);
+        int efScore = emergencyFundPoints(monthsCovered);
 
         // Savings rate (null when no income data yet)
         Double savingsRate = monthlyIncome.compareTo(BigDecimal.ZERO) == 0 ? null
@@ -800,16 +800,16 @@ public class ReportingService {
         String srStatus = savingsRate == null ? "UNKNOWN"
                 : savingsRate < 10 ? "LOW" : savingsRate < 20 ? "MODERATE"
                 : savingsRate < 30 ? "GOOD" : "EXCELLENT";
-        int srScore = savingsRate == null ? 0 : (int) Math.min(savingsRate / 30.0 * 35, 35);
+        int srScore = savingsRatePoints(savingsRate);
 
         // Debt-to-income (null when no income data yet)
         Double dti = monthlyIncome.compareTo(BigDecimal.ZERO) == 0 ? null
                 : monthlyEmi.divide(monthlyIncome, 4, RoundingMode.HALF_UP)
                         .multiply(BigDecimal.valueOf(100)).doubleValue();
         String dtiStatus = dti == null ? "UNKNOWN" : dti < 35 ? "HEALTHY" : dti < 50 ? "MODERATE" : "HIGH";
-        int dtiScore = dti == null ? 0 : (int) Math.max(25 - (dti / 50.0 * 25), 0);
+        int dtiScore = debtPoints(dti);
 
-        int overallScore = Math.min(efScore + srScore + dtiScore, 100);
+        int overallScore = Math.clamp(efScore + srScore + dtiScore, 0, 100);
         String grade = overallScore >= 80 ? "A" : overallScore >= 65 ? "B"
                 : overallScore >= 50 ? "C" : overallScore >= 35 ? "D" : "F";
 
@@ -818,7 +818,10 @@ public class ReportingService {
             recommendations.add("Build emergency fund to at least 3 months of expenses (target: ₹"
                     + monthlyExpenses.multiply(BigDecimal.valueOf(3)).setScale(0, RoundingMode.HALF_UP) + ")");
         }
-        if ("LOW".equals(srStatus)) {
+        if (savingsRate != null && savingsRate < 0) {
+            recommendations.add("You're recording more spending than income over the last 3 months. If your salary or other "
+                    + "income isn't in the app yet, add it; otherwise look for spending to cut back");
+        } else if ("LOW".equals(srStatus)) {
             recommendations.add("Increase savings rate — currently " + String.format("%.1f", savingsRate) + "%, target ≥20%");
         }
         if ("HIGH".equals(dtiStatus)) {
@@ -839,6 +842,24 @@ public class ReportingService {
                 new FinancialHealthDto.DebtBurden(monthlyEmi, monthlyIncome, dti, dtiStatus),
                 recommendations
         );
+    }
+
+    // Each part of the health score stays between 0 and its maximum, whatever the numbers (spending above income,
+    // an overdrawn account), so the total is always 0–100.
+
+    /** Up to 40: six months of expenses in cash and banks earns the lot. */
+    static int emergencyFundPoints(Double monthsCovered) {
+        return monthsCovered == null ? 0 : (int) Math.clamp(monthsCovered / 6.0 * 40, 0, 40);
+    }
+
+    /** Up to 35: saving 30% or more of income earns the lot; spending more than you earn earns none. */
+    static int savingsRatePoints(Double savingsRatePercent) {
+        return savingsRatePercent == null ? 0 : (int) Math.clamp(savingsRatePercent / 30.0 * 35, 0, 35);
+    }
+
+    /** Up to 25: no EMIs earns the lot; EMIs at half of income or more earn none. */
+    static int debtPoints(Double debtToIncomePercent) {
+        return debtToIncomePercent == null ? 0 : (int) Math.clamp(25 - (debtToIncomePercent / 50.0 * 25), 0, 25);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
